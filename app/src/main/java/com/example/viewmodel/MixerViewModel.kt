@@ -1,0 +1,674 @@
+package com.example.viewmodel
+
+import android.app.Application
+import android.net.Uri
+import android.os.SystemClock
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.audio.DualDeckAudioEngine
+import com.example.data.LocalMusicRepository
+import com.example.data.SavedScreenRepository
+import com.example.model.DeckId
+import com.example.model.DeckUiState
+import com.example.model.FxType
+import com.example.model.LOOP_BEAT_OPTIONS
+import com.example.model.LocalAudioTrack
+import com.example.model.MASTER_EQ_PRESETS
+import com.example.model.MasterDspState
+import com.example.model.MasterEqPreset
+import com.example.model.MixerUiState
+import com.example.model.PermissionState
+import com.example.model.SavedScreenItem
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+class MixerViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val musicRepository = LocalMusicRepository(application.applicationContext)
+    private val screenRepository = SavedScreenRepository(application.applicationContext)
+
+    private val _uiState = MutableStateFlow(MixerUiState())
+    val uiState: StateFlow<MixerUiState> = _uiState.asStateFlow()
+
+    val screensRootCanonicalPath: String
+        get() = screenRepository.screensRootCanonicalPath()
+
+    private val audioEngine = DualDeckAudioEngine(
+        appContext = application.applicationContext,
+        onDeckEnded = { deckId ->
+            updateDeck(deckId) {
+                it.copy(isPlaying = false, positionMs = 0L, isLoopActive = false, vuLevel = 0f)
+            }
+        },
+        onPlaybackError = { deckId, message ->
+            updateDeck(deckId) { it.copy(isPlaying = false, vuLevel = 0f) }
+            postStatus("Deck ${deckId.name}: $message")
+        }
+    )
+
+    private val tapTimestamps = ArrayDeque<Long>(6)
+    private var beatAccumulatorMs = 0.0
+    private var lastTickRealtimeMs = SystemClock.elapsedRealtime()
+    private var hasCompletedInitialScan = false
+    private var statusJob: Job? = null
+    private var waveformJobA: Job? = null
+    private var waveformJobB: Job? = null
+
+    init {
+        audioEngine.applyMixGains(
+            volumeA = _uiState.value.deckA.volume,
+            volumeB = _uiState.value.deckB.volume,
+            crossfader = _uiState.value.crossfader
+        )
+
+        viewModelScope.launch {
+            val screens = screenRepository.loadScreens()
+            _uiState.update { it.copy(savedScreens = screens) }
+        }
+
+        viewModelScope.launch {
+            musicRepository.masterDspFlow.collect { dsp ->
+                _uiState.update { it.copy(masterDsp = dsp) }
+                val snap = _uiState.value
+                audioEngine.applyDeckDsp(snap.deckA, dsp)
+                audioEngine.applyDeckDsp(snap.deckB, dsp)
+            }
+        }
+
+        startTelemetryTicker()
+    }
+
+    private fun startTelemetryTicker() {
+        viewModelScope.launch {
+            while (isActive) {
+                delay(50L)
+                val now = SystemClock.elapsedRealtime()
+                val dtMs = (now - lastTickRealtimeMs).coerceIn(0L, 250L)
+                lastTickRealtimeMs = now
+
+                val current = _uiState.value
+                audioEngine.enforceLoop(
+                    DeckId.A,
+                    current.deckA.isLoopActive,
+                    current.deckA.loopStartMs,
+                    current.deckA.loopEndMs
+                )
+                audioEngine.enforceLoop(
+                    DeckId.B,
+                    current.deckB.isLoopActive,
+                    current.deckB.loopStartMs,
+                    current.deckB.loopEndMs
+                )
+
+                val snapA = audioEngine.readDeckSnapshot(DeckId.A)
+                val snapB = audioEngine.readDeckSnapshot(DeckId.B)
+
+                val anyPlaying = snapA.isPlaying || snapB.isPlaying
+                val nextBeatStep = if (anyPlaying) {
+                    val beatDurationMs = 60_000.0 / current.masterBpm.coerceIn(60f, 200f)
+                    beatAccumulatorMs += dtMs
+                    if (beatAccumulatorMs >= beatDurationMs) {
+                        val steps = (beatAccumulatorMs / beatDurationMs).toInt()
+                        beatAccumulatorMs %= beatDurationMs
+                        (current.beatStep + steps) % 4
+                    } else {
+                        current.beatStep
+                    }
+                } else {
+                    current.beatStep
+                }
+
+                val changed = snapA.isPlaying != current.deckA.isPlaying ||
+                    snapB.isPlaying != current.deckB.isPlaying ||
+                    (!current.deckA.isScratching && snapA.positionMs != current.deckA.positionMs) ||
+                    (!current.deckB.isScratching && snapB.positionMs != current.deckB.positionMs) ||
+                    (snapA.durationMs > 0L && snapA.durationMs != current.deckA.durationMs) ||
+                    (snapB.durationMs > 0L && snapB.durationMs != current.deckB.durationMs) ||
+                    snapA.vuLevel != current.deckA.vuLevel ||
+                    snapA.vuPeak != current.deckA.vuPeak ||
+                    snapB.vuLevel != current.deckB.vuLevel ||
+                    snapB.vuPeak != current.deckB.vuPeak ||
+                    nextBeatStep != current.beatStep
+
+                if (changed) {
+                    _uiState.update { state ->
+                        state.copy(
+                            beatStep = nextBeatStep,
+                            deckA = state.deckA.copy(
+                                isPlaying = if (state.deckA.isScratching) state.deckA.isPlaying else snapA.isPlaying,
+                                positionMs = if (state.deckA.isScratching) state.deckA.positionMs else snapA.positionMs,
+                                durationMs = if (snapA.durationMs > 0L) snapA.durationMs else state.deckA.durationMs,
+                                vuLevel = snapA.vuLevel,
+                                vuPeak = snapA.vuPeak
+                            ),
+                            deckB = state.deckB.copy(
+                                isPlaying = if (state.deckB.isScratching) state.deckB.isPlaying else snapB.isPlaying,
+                                positionMs = if (state.deckB.isScratching) state.deckB.positionMs else snapB.positionMs,
+                                durationMs = if (snapB.durationMs > 0L) snapB.durationMs else state.deckB.durationMs,
+                                vuLevel = snapB.vuLevel,
+                                vuPeak = snapB.vuPeak
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun onPermissionsUpdated(hasAudio: Boolean, hasRecord: Boolean) {
+        val prev = _uiState.value.permissions
+        _uiState.update {
+            it.copy(permissions = PermissionState(hasAudioPermission = hasAudio, hasRecordPermission = hasRecord))
+        }
+        audioEngine.onRecordPermissionUpdated(hasRecord)
+        if (hasAudio && (!hasCompletedInitialScan || !prev.hasAudioPermission)) {
+            refreshLocalLibrary(autoCueEmptyDecks = true)
+        }
+    }
+
+    fun refreshLocalLibrary(autoCueEmptyDecks: Boolean = false) {
+        if (!_uiState.value.permissions.hasAudioPermission) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isScanningTracks = true) }
+            val scanned = musicRepository.scanDeviceAudio()
+            hasCompletedInitialScan = true
+            _uiState.update { state ->
+                // Preserve any SAF-picked songs that were added manually outside MediaStore scan
+                val scannedUris = scanned.mapTo(HashSet()) { it.uriString }
+                val pickedExtras = state.localTracks.filter { it.id < 0L && it.uriString !in scannedUris }
+                state.copy(
+                    localTracks = pickedExtras + scanned,
+                    isScanningTracks = false
+                )
+            }
+            if (autoCueEmptyDecks) {
+                val tracks = _uiState.value.localTracks
+                if (tracks.isNotEmpty()) {
+                    if (_uiState.value.deckA.track == null) {
+                        loadTrackOnDeck(DeckId.A, tracks[0], autoPlay = false, explicitIndex = 0, showToast = false)
+                    }
+                    if (_uiState.value.deckB.track == null) {
+                        val bIndex = if (tracks.size > 1) 1 else 0
+                        loadTrackOnDeck(DeckId.B, tracks[bIndex], autoPlay = false, explicitIndex = bIndex, showToast = false)
+                    }
+                }
+            }
+        }
+    }
+
+    fun loadTrackOnDeck(
+        deckId: DeckId,
+        track: LocalAudioTrack,
+        autoPlay: Boolean = false,
+        explicitIndex: Int? = null,
+        showToast: Boolean = true
+    ) {
+        val list = _uiState.value.localTracks
+        val resolvedIndex = explicitIndex ?: list.indexOfFirst { it.uriString == track.uriString }
+        audioEngine.loadTrack(deckId, track, autoPlay)
+
+        updateDeck(deckId) {
+            it.copy(
+                track = track,
+                trackIndex = resolvedIndex,
+                isPlaying = autoPlay,
+                positionMs = 0L,
+                durationMs = track.durationMs.coerceAtLeast(0L),
+                isLoopActive = false,
+                loopStartMs = 0L,
+                loopEndMs = 0L,
+                vuLevel = 0f,
+                vuPeak = 0f
+            )
+        }
+
+        val state = _uiState.value
+        val updatedDeck = if (deckId == DeckId.A) state.deckA else state.deckB
+        applyTempoForDeck(updatedDeck, state.masterBpm, state.keyLockEnabled)
+        audioEngine.applyMixGains(state.deckA.volume, state.deckB.volume, state.crossfader)
+        audioEngine.applyDeckDsp(updatedDeck, state.masterDsp)
+
+        if (showToast) {
+            postStatus("Deck ${deckId.name} · ${track.title}")
+        }
+
+        extractWaveformAsync(deckId, track.uriString)
+    }
+
+    private fun extractWaveformAsync(deckId: DeckId, uriString: String) {
+        val job = viewModelScope.launch {
+            val envelope = musicRepository.extractWaveformEnvelope(uriString)
+            audioEngine.updateTrackWaveform(deckId, envelope)
+            _uiState.update { state ->
+                val updatedList = state.localTracks.map { item ->
+                    if (item.uriString == uriString) item.copy(waveform = envelope) else item
+                }
+                val deckA = if (state.deckA.track?.uriString == uriString) {
+                    state.deckA.copy(track = state.deckA.track.copy(waveform = envelope))
+                } else state.deckA
+                val deckB = if (state.deckB.track?.uriString == uriString) {
+                    state.deckB.copy(track = state.deckB.track.copy(waveform = envelope))
+                } else state.deckB
+                state.copy(localTracks = updatedList, deckA = deckA, deckB = deckB)
+            }
+        }
+        if (deckId == DeckId.A) {
+            waveformJobA?.cancel()
+            waveformJobA = job
+        } else {
+            waveformJobB?.cancel()
+            waveformJobB = job
+        }
+    }
+
+    /**
+     * Switches to the next (delta > 0) or previous (delta < 0) song from the local device library.
+     */
+    fun switchTrack(deckId: DeckId, delta: Int) {
+        val state = _uiState.value
+        val library = state.localTracks
+        if (library.isEmpty()) {
+            if (!state.permissions.hasAudioPermission) {
+                _uiState.update { it.copy(trackPickerDeck = deckId) }
+                postStatus("Allow audio access or pick a song from storage")
+            } else {
+                _uiState.update { it.copy(trackPickerDeck = deckId) }
+                postStatus("No local songs found in device storage")
+            }
+            return
+        }
+
+        val deck = if (deckId == DeckId.A) state.deckA else state.deckB
+        if (library.size == 1 && deck.track != null) {
+            audioEngine.seekTo(deckId, 0L)
+            updateDeck(deckId) { it.copy(positionMs = 0L) }
+            postStatus("Only 1 song in library · Restarted")
+            return
+        }
+
+        val currentIdx = deck.track?.let { loaded ->
+            library.indexOfFirst { it.uriString == loaded.uriString }
+        }?.takeIf { it >= 0 } ?: deck.trackIndex
+
+        val targetIndex = computeWrappedTrackIndex(currentIdx, delta, library.size)
+        loadTrackOnDeck(
+            deckId = deckId,
+            track = library[targetIndex],
+            autoPlay = deck.isPlaying,
+            explicitIndex = targetIndex,
+            showToast = true
+        )
+    }
+
+    fun importPickedAudioFile(deckId: DeckId, uri: Uri) {
+        viewModelScope.launch {
+            val resolved = musicRepository.resolvePickedAudioTrack(uri)
+            if (resolved == null) {
+                postStatus("Could not load selected audio file")
+                return@launch
+            }
+            var targetIndex = 0
+            _uiState.update { state ->
+                val existingIdx = state.localTracks.indexOfFirst { it.uriString == resolved.uriString }
+                if (existingIdx >= 0) {
+                    targetIndex = existingIdx
+                    state.copy(trackPickerDeck = null)
+                } else {
+                    targetIndex = 0
+                    state.copy(
+                        localTracks = listOf(resolved) + state.localTracks,
+                        trackPickerDeck = null
+                    )
+                }
+            }
+            loadTrackOnDeck(deckId, resolved, autoPlay = false, explicitIndex = targetIndex, showToast = true)
+        }
+    }
+
+    fun togglePlayPause(deckId: DeckId) {
+        val state = _uiState.value
+        val deck = if (deckId == DeckId.A) state.deckA else state.deckB
+        if (deck.track == null) {
+            if (state.localTracks.isNotEmpty()) {
+                val idx = if (deckId == DeckId.B && state.localTracks.size > 1) 1 else 0
+                loadTrackOnDeck(deckId, state.localTracks[idx], autoPlay = true, explicitIndex = idx)
+            } else {
+                _uiState.update { it.copy(trackPickerDeck = deckId) }
+            }
+            return
+        }
+        val playing = audioEngine.togglePlayPause(deckId)
+        updateDeck(deckId) { it.copy(isPlaying = playing) }
+    }
+
+    fun seekDeckFraction(deckId: DeckId, fraction: Float) {
+        val deck = deckStateFor(deckId)
+        if (deck.track == null || deck.durationMs <= 0L) return
+        val targetMs = (fraction.coerceIn(0f, 1f) * deck.durationMs).toLong()
+        audioEngine.seekTo(deckId, targetMs)
+        updateDeck(deckId) { it.copy(positionMs = targetMs) }
+    }
+
+    fun onScratchStart(deckId: DeckId) {
+        if (deckStateFor(deckId).track == null) return
+        audioEngine.scratchStart(deckId)
+        updateDeck(deckId) { it.copy(isScratching = true) }
+    }
+
+    fun onScratchDelta(deckId: DeckId, deltaDegrees: Float) {
+        if (deckStateFor(deckId).track == null) return
+        val targetMs = audioEngine.scratchDelta(deckId, deltaDegrees)
+        updateDeck(deckId) { it.copy(positionMs = targetMs) }
+    }
+
+    fun onScratchEnd(deckId: DeckId) {
+        if (deckStateFor(deckId).track == null) return
+        audioEngine.scratchEnd(deckId)
+        updateDeck(deckId) { it.copy(isScratching = false) }
+    }
+
+    fun setDeckEqHigh(deckId: DeckId, value: Float) = updateDeckDsp(deckId) { it.copy(eqHigh = value.coerceIn(0f, 1f)) }
+    fun setDeckEqMid(deckId: DeckId, value: Float) = updateDeckDsp(deckId) { it.copy(eqMid = value.coerceIn(0f, 1f)) }
+    fun setDeckEqLow(deckId: DeckId, value: Float) = updateDeckDsp(deckId) { it.copy(eqLow = value.coerceIn(0f, 1f)) }
+    fun setDeckFilter(deckId: DeckId, value: Float) = updateDeckDsp(deckId) { it.copy(filter = value.coerceIn(0f, 1f)) }
+
+    fun setDeckVolume(deckId: DeckId, value: Float) {
+        updateDeck(deckId) { it.copy(volume = value.coerceIn(0f, 1f)) }
+        val s = _uiState.value
+        audioEngine.applyMixGains(s.deckA.volume, s.deckB.volume, s.crossfader)
+    }
+
+    fun setCrossfader(value: Float) {
+        val clamped = value.coerceIn(-1f, 1f)
+        _uiState.update { it.copy(crossfader = clamped) }
+        val s = _uiState.value
+        audioEngine.applyMixGains(s.deckA.volume, s.deckB.volume, clamped)
+    }
+
+    fun onXyPadMove(deckId: DeckId, x: Float, y: Float) {
+        updateDeckDsp(deckId) { it.copy(xyX = x.coerceIn(0f, 1f), xyY = y.coerceIn(0f, 1f)) }
+    }
+
+    fun onXyPadRelease(deckId: DeckId) {
+        if (!deckStateFor(deckId).isShiftLocked) {
+            updateDeckDsp(deckId) { it.copy(xyX = 0.5f, xyY = 0.5f) }
+        }
+    }
+
+    fun selectDeckFx(deckId: DeckId, fxType: FxType) {
+        updateDeckDsp(deckId) { it.copy(selectedFx = fxType) }
+    }
+
+    fun toggleShiftLock(deckId: DeckId) {
+        val nextLocked = !deckStateFor(deckId).isShiftLocked
+        updateDeckDsp(deckId) {
+            if (nextLocked) it.copy(isShiftLocked = true)
+            else it.copy(isShiftLocked = false, xyX = 0.5f, xyY = 0.5f)
+        }
+    }
+
+    fun stepLoopBeats(deckId: DeckId, direction: Int) {
+        updateDeck(deckId) { deck ->
+            val idx = LOOP_BEAT_OPTIONS.indexOf(deck.loopBeats).takeIf { it >= 0 } ?: 2
+            val nextBeats = LOOP_BEAT_OPTIONS[(idx + direction).coerceIn(0, LOOP_BEAT_OPTIONS.lastIndex)]
+            if (deck.isLoopActive && deck.durationMs > 0L) {
+                val lenMs = beatWindowMs(nextBeats, effectiveBpmFor(deck))
+                deck.copy(
+                    loopBeats = nextBeats,
+                    loopEndMs = (deck.loopStartMs + lenMs).coerceAtMost(deck.durationMs)
+                )
+            } else {
+                deck.copy(loopBeats = nextBeats)
+            }
+        }
+    }
+
+    fun toggleLoop(deckId: DeckId) {
+        val deck = deckStateFor(deckId)
+        if (deck.track == null || deck.durationMs <= 0L) return
+        if (deck.isLoopActive) {
+            updateDeck(deckId) { it.copy(isLoopActive = false, loopStartMs = 0L, loopEndMs = 0L) }
+        } else {
+            val lenMs = beatWindowMs(deck.loopBeats, effectiveBpmFor(deck))
+            val start = deck.positionMs.coerceIn(0L, (deck.durationMs - 200L).coerceAtLeast(0L))
+            val end = (start + lenMs).coerceAtMost(deck.durationMs)
+            updateDeck(deckId) { it.copy(isLoopActive = true, loopStartMs = start, loopEndMs = end) }
+        }
+    }
+
+    fun tapTempo() {
+        val now = SystemClock.elapsedRealtime()
+        val last = tapTimestamps.lastOrNull()
+        if (last != null && now - last > 2_000L) {
+            tapTimestamps.clear()
+        }
+        tapTimestamps.addLast(now)
+        if (tapTimestamps.size > 6) tapTimestamps.removeFirst()
+        if (tapTimestamps.size >= 2) {
+            var sum = 0L
+            for (i in 1 until tapTimestamps.size) {
+                sum += tapTimestamps[i] - tapTimestamps[i - 1]
+            }
+            val avgMs = sum.toDouble() / (tapTimestamps.size - 1)
+            if (avgMs > 250.0) {
+                setMasterBpm((60_000.0 / avgMs).roundToInt().toFloat())
+            }
+        }
+    }
+
+    fun nudgeBpm(delta: Float) {
+        setMasterBpm(_uiState.value.masterBpm + delta)
+    }
+
+    private fun setMasterBpm(bpm: Float) {
+        val clamped = bpm.coerceIn(60f, 200f)
+        _uiState.update { it.copy(masterBpm = clamped) }
+        val state = _uiState.value
+        applyTempoForDeck(state.deckA, clamped, state.keyLockEnabled)
+        applyTempoForDeck(state.deckB, clamped, state.keyLockEnabled)
+    }
+
+    fun toggleSync(deckId: DeckId) {
+        updateDeck(deckId) { it.copy(isSynced = !it.isSynced) }
+        val state = _uiState.value
+        applyTempoForDeck(deckStateFor(deckId), state.masterBpm, state.keyLockEnabled)
+    }
+
+    fun toggleKeyLock() {
+        val next = !_uiState.value.keyLockEnabled
+        _uiState.update { it.copy(keyLockEnabled = next) }
+        val state = _uiState.value
+        applyTempoForDeck(state.deckA, state.masterBpm, next)
+        applyTempoForDeck(state.deckB, state.masterBpm, next)
+    }
+
+    fun effectiveBpmFor(deck: DeckUiState): Float {
+        val base = deck.track?.estimatedBpm?.coerceIn(60f, 200f) ?: 128f
+        return if (deck.isSynced) _uiState.value.masterBpm else base
+    }
+
+    // --- Saved HTML Screens Drawer & Viewer ---
+
+    fun setScreenMenuVisible(visible: Boolean) {
+        _uiState.update { it.copy(showScreenMenu = visible) }
+    }
+
+    fun addScreenFromUri(uri: Uri) {
+        viewModelScope.launch {
+            screenRepository.addScreenFromUri(uri)
+                .onSuccess { added ->
+                    val updated = screenRepository.loadScreens()
+                    _uiState.update {
+                        it.copy(
+                            savedScreens = updated,
+                            showScreenMenu = true
+                        )
+                    }
+                    postStatus("Added ${added.label} · ${added.originalFileName}")
+                }
+                .onFailure { err ->
+                    postStatus(err.message ?: "Failed to import HTML file")
+                }
+        }
+    }
+
+    fun openScreen(item: SavedScreenItem) {
+        _uiState.update { it.copy(showScreenMenu = false) }
+        viewModelScope.launch {
+            val html = screenRepository.readScreenHtml(item)
+            if (html == null) {
+                val refreshed = screenRepository.loadScreens()
+                _uiState.update { it.copy(savedScreens = refreshed) }
+                postStatus("Could not open ${item.label} (file missing)")
+            } else {
+                // Keep both audio decks playing uninterrupted while viewing the HTML screen
+                _uiState.update { it.copy(activeScreen = item, activeScreenHtml = html) }
+            }
+        }
+    }
+
+    fun closeScreen() {
+        _uiState.update { it.copy(activeScreen = null, activeScreenHtml = null) }
+    }
+
+    fun deleteScreen(item: SavedScreenItem) {
+        viewModelScope.launch {
+            val remaining = screenRepository.deleteScreen(item.id)
+            _uiState.update { state ->
+                val closingActive = state.activeScreen?.id == item.id
+                state.copy(
+                    savedScreens = remaining,
+                    activeScreen = if (closingActive) null else state.activeScreen,
+                    activeScreenHtml = if (closingActive) null else state.activeScreenHtml
+                )
+            }
+            postStatus("Deleted ${item.label}")
+        }
+    }
+
+    // --- Master EQ & Modals ---
+
+    fun setMasterSettingsVisible(visible: Boolean) {
+        _uiState.update { it.copy(showMasterSettings = visible) }
+    }
+
+    fun setTrackPickerDeck(deckId: DeckId?) {
+        _uiState.update { it.copy(trackPickerDeck = deckId) }
+    }
+
+    fun setPermissionDialogVisible(visible: Boolean) {
+        _uiState.update { it.copy(showPermissionDialog = visible) }
+    }
+
+    fun toggleFullscreen() {
+        _uiState.update { it.copy(isFullscreen = !it.isFullscreen) }
+    }
+
+    fun applyMasterPreset(preset: MasterEqPreset) {
+        updateMasterDsp {
+            it.copy(
+                selectedPreset = preset.name,
+                eqBands = preset.bands.toList(),
+                bassBoost = preset.bassBoost,
+                virtualizer = preset.virtualizer
+            )
+        }
+    }
+
+    fun setMasterEqBand(index: Int, value: Float) {
+        updateMasterDsp { current ->
+            val updated = current.eqBands.toMutableList()
+            if (index in updated.indices) {
+                updated[index] = value.coerceIn(-1f, 1f)
+            }
+            current.copy(selectedPreset = "Custom", eqBands = updated)
+        }
+    }
+
+    fun setMasterBassBoost(value: Float) = updateMasterDsp { it.copy(bassBoost = value.coerceIn(0f, 1f)) }
+    fun setMasterVirtualizer(value: Float) = updateMasterDsp { it.copy(virtualizer = value.coerceIn(0f, 1f)) }
+    fun setMasterReverb(value: Float) = updateMasterDsp { it.copy(reverbLevel = value.coerceIn(0f, 1f)) }
+    fun setMasterLimiter(enabled: Boolean) = updateMasterDsp { it.copy(limiterEnabled = enabled) }
+
+    fun resetMasterDspFlat() {
+        val flat = MASTER_EQ_PRESETS.first()
+        updateMasterDsp {
+            MasterDspState(
+                selectedPreset = flat.name,
+                eqBands = flat.bands,
+                bassBoost = 0f,
+                virtualizer = 0f,
+                reverbLevel = 0f,
+                limiterEnabled = true
+            )
+        }
+    }
+
+    private fun updateMasterDsp(transform: (MasterDspState) -> MasterDspState) {
+        val next = transform(_uiState.value.masterDsp)
+        _uiState.update { it.copy(masterDsp = next) }
+        val snap = _uiState.value
+        audioEngine.applyDeckDsp(snap.deckA, next)
+        audioEngine.applyDeckDsp(snap.deckB, next)
+        viewModelScope.launch { musicRepository.saveMasterDsp(next) }
+    }
+
+    private fun applyTempoForDeck(deck: DeckUiState, masterBpm: Float, keyLock: Boolean) {
+        val base = deck.track?.estimatedBpm?.coerceIn(60f, 200f) ?: 128f
+        val ratio = if (deck.isSynced) (masterBpm / base).coerceIn(0.5f, 2.0f) else 1.0f
+        audioEngine.applyPlaybackParameters(deck.deckId, ratio, keyLock)
+    }
+
+    private fun deckStateFor(deckId: DeckId): DeckUiState =
+        if (deckId == DeckId.A) _uiState.value.deckA else _uiState.value.deckB
+
+    private fun updateDeck(deckId: DeckId, transform: (DeckUiState) -> DeckUiState) {
+        _uiState.update { state ->
+            if (deckId == DeckId.A) state.copy(deckA = transform(state.deckA))
+            else state.copy(deckB = transform(state.deckB))
+        }
+    }
+
+    private fun updateDeckDsp(deckId: DeckId, transform: (DeckUiState) -> DeckUiState) {
+        updateDeck(deckId, transform)
+        val snap = _uiState.value
+        val deck = if (deckId == DeckId.A) snap.deckA else snap.deckB
+        audioEngine.applyDeckDsp(deck, snap.masterDsp)
+    }
+
+    private fun beatWindowMs(beats: Int, bpm: Float): Long {
+        val msPerBeat = 60_000.0 / bpm.coerceIn(60f, 200f)
+        return (beats * msPerBeat).toLong().coerceAtLeast(180L)
+    }
+
+    private fun postStatus(message: String) {
+        _uiState.update { it.copy(statusMessage = message) }
+        statusJob?.cancel()
+        statusJob = viewModelScope.launch {
+            delay(2_400L)
+            _uiState.update { it.copy(statusMessage = null) }
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        audioEngine.release()
+    }
+
+    companion object {
+        fun computeWrappedTrackIndex(currentIndex: Int, delta: Int, size: Int): Int {
+            if (size <= 0) return -1
+            if (currentIndex !in 0 until size) {
+                return if (delta >= 0) 0 else size - 1
+            }
+            return ((currentIndex + delta) % size + size) % size
+        }
+    }
+}

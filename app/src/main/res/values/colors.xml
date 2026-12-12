@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="soundbox_bg">#0D1017</color>
+    <color name="soundbox_surface">#171C28</color>
+    <color name="soundbox_cyan">#00E5FF</color>
+    <color name="soundbox_crimson">#FF3D00</color>
+</resources>

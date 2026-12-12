@@ -1,0 +1,87 @@
+<resources>
+    <string name="app_name">SoundBox</string>
+
+    <!-- Minimal Top Bar -->
+    <string name="screen_button_label">Screen</string>
+    <string name="screen_button_desc">Open saved HTML screens menu</string>
+    <string name="add_screen_label">Add Screen</string>
+    <string name="add_screen_desc">Import an HTML file from device storage</string>
+    <string name="screen_menu_empty">No saved screens yet.\nTap + Add Screen to import an HTML file.</string>
+    <string name="delete_screen_desc">Delete %1$s</string>
+    <string name="back_to_mixer">Back to Mixer</string>
+    <string name="reload_screen_desc">Reload HTML screen</string>
+    <string name="master_settings_desc">Open Master EQ and Audio Settings</string>
+    <string name="fullscreen_toggle_desc">Toggle fullscreen display</string>
+
+    <!-- Deck Controls -->
+    <string name="deck_a_label">DECK A</string>
+    <string name="deck_b_label">DECK B</string>
+    <string name="no_song_loaded">No song loaded · Tap to pick</string>
+    <string name="swipe_track_hint">Swipe header left or right to switch songs</string>
+    <string name="prev_track_hint">Previous</string>
+    <string name="next_track_hint">Next</string>
+    <string name="play_desc">Play track</string>
+    <string name="pause_desc">Pause track</string>
+    <string name="shift_lock_desc">Hold lock XY effects pad</string>
+    <string name="loop_decrease_desc">Halve beat loop length</string>
+    <string name="loop_increase_desc">Double beat loop length</string>
+    <string name="loop_toggle_desc">Toggle beat loop</string>
+    <string name="fx_selector_desc">Select audio effect</string>
+
+    <!-- Center Mixer Console -->
+    <string name="sync_deck_a_desc">Sync Deck A to master BPM</string>
+    <string name="sync_deck_b_desc">Sync Deck B to master BPM</string>
+    <string name="bpm_decrease_desc">Decrease master BPM</string>
+    <string name="bpm_increase_desc">Increase master BPM</string>
+    <string name="key_lock_desc">Toggle key lock pitch preservation</string>
+    <string name="key_lock_label">ကီးပိတ်</string>
+    <string name="eq_high_en">HIGH</string>
+    <string name="eq_high_mm">အမြင့်</string>
+    <string name="eq_high_compact">HIGH</string>
+    <string name="eq_mid_en">MID</string>
+    <string name="eq_mid_mm">အလယ်ဗဟို</string>
+    <string name="eq_mid_compact">MID</string>
+    <string name="eq_low_en">BASS</string>
+    <string name="eq_low_mm">ဘေ့စ်</string>
+    <string name="eq_low_compact">BASS</string>
+    <string name="eq_filter_en">FILTER</string>
+    <string name="eq_filter_mm">စစ်ထုတ်ကိရိယာ</string>
+    <string name="eq_filter_compact">FILTER</string>
+
+    <!-- Local Music Picker Dialog -->
+    <string name="track_picker_title">Load Song to Deck %1$s</string>
+    <string name="search_songs_hint">Search songs or artists</string>
+    <string name="browse_audio_file">Browse File</string>
+    <string name="rescan_library_desc">Rescan device music library</string>
+    <string name="close_dialog_desc">Close dialog</string>
+    <string name="grant_audio_permission">Grant Storage Access</string>
+    <string name="empty_library_title">No audio files found</string>
+    <string name="empty_library_body">Allow audio permission to list songs on your device, or tap Browse File to load an audio track directly.</string>
+    <string name="no_matching_songs">No songs match your search.</string>
+    <string name="scanning_songs">Scanning device audio…</string>
+    <string name="deck_a_short">Deck A</string>
+    <string name="deck_b_short">Deck B</string>
+
+    <!-- Master EQ / Audio Settings Dialog -->
+    <string name="master_eq_title">Master EQ &amp; Audio DSP</string>
+    <string name="reset_flat">Reset Flat</string>
+    <string name="bass_boost_label">Bass Boost</string>
+    <string name="virtualizer_label">Stereo Virtualizer</string>
+    <string name="master_reverb_label">Master Reverb</string>
+    <string name="limiter_label">Master Soft Limiter</string>
+    <string name="limiter_subtitle">Prevents clipping when mixing both decks at full level</string>
+    <string name="done_label">Done</string>
+
+    <!-- Permissions Dialog -->
+    <string name="permissions_title">Audio &amp; Visualizer Access</string>
+    <string name="permissions_body">SoundBox loads local songs directly from your phone storage and optionally binds Android Visualizer data for real-time audio meters. No audio is ever recorded or uploaded.</string>
+    <string name="permission_audio_title">Music &amp; Audio Library</string>
+    <string name="permission_audio_desc">Required to scan and swipe through songs stored on your device.</string>
+    <string name="permission_visualizer_title">Visualizer Metering</string>
+    <string name="permission_visualizer_desc">Used strictly for live Android Visualizer waveform and level response.</string>
+    <string name="permission_granted">Allowed</string>
+    <string name="permission_not_granted">Not allowed</string>
+    <string name="not_now_label">Not Now</string>
+    <string name="allow_permissions_label">Allow Access</string>
+    <string name="open_settings_label">App Settings</string>
+</resources>

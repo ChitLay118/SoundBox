@@ -1,0 +1,153 @@
+package com.example.model
+
+import kotlin.math.abs
+import kotlin.math.sin
+import kotlin.random.Random
+
+enum class DeckId {
+    A,
+    B
+}
+
+enum class FxType(val displayName: String, val shortLabel: String) {
+    LOW_PASS("FX 1: Low-Pass Filter", "LPF"),
+    ECHO("FX 2: Echo", "ECHO"),
+    FLANGER("FX 3: Flanger", "FLNG"),
+    REVERB("FX 4: Reverb", "VERB")
+}
+
+data class LocalAudioTrack(
+    val id: Long,
+    val title: String,
+    val artist: String,
+    val uriString: String,
+    val durationMs: Long,
+    val estimatedBpm: Float = 128f,
+    val waveform: List<Float> = emptyList()
+)
+
+data class SavedScreenItem(
+    val id: String,
+    val screenNumber: Int,
+    val label: String,
+    val originalFileName: String,
+    val storedFileName: String,
+    val addedAtMillis: Long
+)
+
+data class MasterEqPreset(
+    val name: String,
+    val bands: List<Float>,
+    val bassBoost: Float,
+    val virtualizer: Float
+)
+
+data class MasterDspState(
+    val selectedPreset: String = "Flat",
+    val eqBands: List<Float> = List(5) { 0f },
+    val bassBoost: Float = 0.2f,
+    val virtualizer: Float = 0.15f,
+    val reverbLevel: Float = 0f,
+    val limiterEnabled: Boolean = true
+)
+
+data class PermissionState(
+    val hasAudioPermission: Boolean = false,
+    val hasRecordPermission: Boolean = false
+)
+
+data class DeckUiState(
+    val deckId: DeckId,
+    val track: LocalAudioTrack? = null,
+    val trackIndex: Int = -1,
+    val isPlaying: Boolean = false,
+    val isScratching: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val eqHigh: Float = 0.5f,
+    val eqMid: Float = 0.5f,
+    val eqLow: Float = 0.5f,
+    val filter: Float = 0.5f,
+    val volume: Float = 0.85f,
+    val xyX: Float = 0.5f,
+    val xyY: Float = 0.5f,
+    val selectedFx: FxType = FxType.LOW_PASS,
+    val isShiftLocked: Boolean = false,
+    val loopBeats: Int = 4,
+    val isLoopActive: Boolean = false,
+    val loopStartMs: Long = 0L,
+    val loopEndMs: Long = 0L,
+    val isSynced: Boolean = false,
+    val vuLevel: Float = 0f,
+    val vuPeak: Float = 0f
+) {
+    val progressFraction: Float
+        get() = if (durationMs > 0L) {
+            (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+}
+
+data class MixerUiState(
+    val deckA: DeckUiState = DeckUiState(DeckId.A),
+    val deckB: DeckUiState = DeckUiState(DeckId.B),
+    val masterBpm: Float = 140f,
+    val beatStep: Int = 0,
+    val keyLockEnabled: Boolean = true,
+    val crossfader: Float = 0f,
+    val isFullscreen: Boolean = true,
+    val localTracks: List<LocalAudioTrack> = emptyList(),
+    val isScanningTracks: Boolean = false,
+    val savedScreens: List<SavedScreenItem> = emptyList(),
+    val activeScreen: SavedScreenItem? = null,
+    val activeScreenHtml: String? = null,
+    val showScreenMenu: Boolean = false,
+    val showMasterSettings: Boolean = false,
+    val trackPickerDeck: DeckId? = null,
+    val showPermissionDialog: Boolean = false,
+    val permissions: PermissionState = PermissionState(),
+    val masterDsp: MasterDspState = MasterDspState(),
+    val statusMessage: String? = null
+)
+
+val LOOP_BEAT_OPTIONS = listOf(1, 2, 4, 8, 16, 32)
+
+val MASTER_EQ_LABELS = listOf("60Hz", "230Hz", "910Hz", "3.6kHz", "14kHz")
+
+val MASTER_EQ_PRESETS = listOf(
+    MasterEqPreset("Flat", listOf(0f, 0f, 0f, 0f, 0f), bassBoost = 0.15f, virtualizer = 0.10f),
+    MasterEqPreset("Club", listOf(0.55f, 0.25f, -0.05f, 0.30f, 0.48f), bassBoost = 0.58f, virtualizer = 0.36f),
+    MasterEqPreset("Bass", listOf(0.85f, 0.48f, 0.0f, 0.10f, 0.18f), bassBoost = 0.84f, virtualizer = 0.24f),
+    MasterEqPreset("Vocal", listOf(-0.20f, 0.12f, 0.55f, 0.45f, 0.15f), bassBoost = 0.15f, virtualizer = 0.30f),
+    MasterEqPreset("Live", listOf(0.32f, 0.15f, 0.20f, 0.40f, 0.52f), bassBoost = 0.40f, virtualizer = 0.55f)
+)
+
+fun formatTimeMs(ms: Long): String {
+    val totalSeconds = (ms.coerceAtLeast(0L) / 1000L).toInt()
+    val minutes = totalSeconds / 60
+    val seconds = totalSeconds % 60
+    return String.format(java.util.Locale.US, "%02d:%02d", minutes, seconds)
+}
+
+/**
+ * Generates a deterministic bar envelope seeded strictly from the selected track URI so
+ * the waveform stays responsive while compressed audio framing is sampled asynchronously.
+ */
+fun buildSeededWaveformShape(seedKey: String, barCount: Int = 88): List<Float> {
+    if (barCount <= 0) return emptyList()
+    val rng = Random(seedKey.hashCode())
+    val phase = rng.nextDouble(0.0, Math.PI * 2.0)
+    return List(barCount) { idx ->
+        val norm = idx.toFloat() / barCount.coerceAtLeast(1)
+        val macro = 0.55f + 0.30f * sin(norm * Math.PI * 6.0 + phase).toFloat()
+        val pulse = 0.12f * abs(sin(norm * Math.PI * 22.0)).toFloat()
+        val jitter = rng.nextFloat() * 0.32f
+        val edgeTaper = when {
+            norm < 0.04f -> norm / 0.04f
+            norm > 0.96f -> (1f - norm) / 0.04f
+            else -> 1f
+        }.coerceIn(0.28f, 1f)
+        ((macro + pulse + jitter - 0.18f) * edgeTaper).coerceIn(0.14f, 0.96f)
+    }
+}

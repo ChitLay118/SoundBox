@@ -1,0 +1,449 @@
+package com.example.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.outlined.WebAsset
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.R
+import com.example.model.DeckId
+import com.example.model.MixerUiState
+import com.example.ui.components.CenterMixerConsole
+import com.example.ui.components.DeckPanel
+import com.example.ui.components.ScreenMenuPopup
+import com.example.ui.components.ScreenWebViewOverlay
+import com.example.ui.modals.LocalTrackPickerDialog
+import com.example.ui.modals.MasterSettingsDialog
+import com.example.ui.modals.PermissionsRationaleDialog
+import com.example.ui.theme.ConsoleBackground
+import com.example.ui.theme.ConsoleBackgroundDeep
+import com.example.ui.theme.ConsoleBorder
+import com.example.ui.theme.ConsoleControlSurface
+import com.example.ui.theme.ConsoleDeckSurface
+import com.example.ui.theme.ConsoleElevatedCard
+import com.example.ui.theme.DeckACyan
+import com.example.ui.theme.DisplayFontFamily
+import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.UiFontFamily
+import com.example.viewmodel.MixerViewModel
+
+/**
+ * Primary landscape Dual-Deck DJ Audio Mixer screen with a minimal top bar
+ * (App Title, center "Screen" HTML drawer button, Master EQ icon, Fullscreen toggle),
+ * pure symmetrical Deck A / Center Console / Deck B layout, and full-overlay WebView viewer.
+ */
+@Composable
+fun MixerScreen(
+    uiState: MixerUiState,
+    viewModel: MixerViewModel,
+    onPickHtmlScreen: () -> Unit,
+    onPickAudioFile: (DeckId) -> Unit,
+    onRequestPermissions: () -> Unit,
+    onOpenAppSettings: () -> Unit
+) {
+    val insetModifier = if (uiState.isFullscreen) {
+        Modifier.windowInsetsPadding(WindowInsets.displayCutout)
+    } else {
+        Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ConsoleBackground)
+            .then(insetModifier)
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Minimal Top Bar: Title (left), Screen menu button (center), Master EQ + Fullscreen (right)
+            MinimalTopBar(
+                savedScreenCount = uiState.savedScreens.size,
+                screenMenuExpanded = uiState.showScreenMenu,
+                isFullscreen = uiState.isFullscreen,
+                onToggleScreenMenu = { viewModel.setScreenMenuVisible(!uiState.showScreenMenu) },
+                screenMenuContent = {
+                    ScreenMenuPopup(
+                        expanded = uiState.showScreenMenu,
+                        screens = uiState.savedScreens,
+                        onDismiss = { viewModel.setScreenMenuVisible(false) },
+                        onAddScreen = {
+                            viewModel.setScreenMenuVisible(false)
+                            onPickHtmlScreen()
+                        },
+                        onSelectScreen = { viewModel.openScreen(it) },
+                        onDeleteScreen = { viewModel.deleteScreen(it) }
+                    )
+                },
+                onOpenMasterSettings = { viewModel.setMasterSettingsVisible(true) },
+                onToggleFullscreen = { viewModel.toggleFullscreen() }
+            )
+
+            // 3-Column Horizontal Dual-Deck DJ Mixer Console
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                DeckPanel(
+                    deck = uiState.deckA,
+                    libraryCount = uiState.localTracks.size,
+                    effectiveBpm = viewModel.effectiveBpmFor(uiState.deckA),
+                    onOpenTrackPicker = { viewModel.setTrackPickerDeck(DeckId.A) },
+                    onSwipeTrack = { delta -> viewModel.switchTrack(DeckId.A, delta) },
+                    onSeekFraction = { viewModel.seekDeckFraction(DeckId.A, it) },
+                    onScratchStart = { viewModel.onScratchStart(DeckId.A) },
+                    onScratchDelta = { viewModel.onScratchDelta(DeckId.A, it) },
+                    onScratchEnd = { viewModel.onScratchEnd(DeckId.A) },
+                    onXyMove = { x, y -> viewModel.onXyPadMove(DeckId.A, x, y) },
+                    onXyRelease = { viewModel.onXyPadRelease(DeckId.A) },
+                    onToggleShiftLock = { viewModel.toggleShiftLock(DeckId.A) },
+                    onSelectFx = { viewModel.selectDeckFx(DeckId.A, it) },
+                    onStepLoopBeats = { viewModel.stepLoopBeats(DeckId.A, it) },
+                    onToggleLoop = { viewModel.toggleLoop(DeckId.A) },
+                    onTogglePlayPause = { viewModel.togglePlayPause(DeckId.A) },
+                    modifier = Modifier.weight(0.365f)
+                )
+
+                CenterMixerConsole(
+                    deckA = uiState.deckA,
+                    deckB = uiState.deckB,
+                    masterBpm = uiState.masterBpm,
+                    beatStep = uiState.beatStep,
+                    keyLockEnabled = uiState.keyLockEnabled,
+                    crossfader = uiState.crossfader,
+                    onTapTempo = { viewModel.tapTempo() },
+                    onNudgeBpm = { viewModel.nudgeBpm(it) },
+                    onToggleSyncA = { viewModel.toggleSync(DeckId.A) },
+                    onToggleSyncB = { viewModel.toggleSync(DeckId.B) },
+                    onToggleKeyLock = { viewModel.toggleKeyLock() },
+                    onEqHighA = { viewModel.setDeckEqHigh(DeckId.A, it) },
+                    onEqMidA = { viewModel.setDeckEqMid(DeckId.A, it) },
+                    onEqLowA = { viewModel.setDeckEqLow(DeckId.A, it) },
+                    onFilterA = { viewModel.setDeckFilter(DeckId.A, it) },
+                    onEqHighB = { viewModel.setDeckEqHigh(DeckId.B, it) },
+                    onEqMidB = { viewModel.setDeckEqMid(DeckId.B, it) },
+                    onEqLowB = { viewModel.setDeckEqLow(DeckId.B, it) },
+                    onFilterB = { viewModel.setDeckFilter(DeckId.B, it) },
+                    onVolumeA = { viewModel.setDeckVolume(DeckId.A, it) },
+                    onVolumeB = { viewModel.setDeckVolume(DeckId.B, it) },
+                    onCrossfaderChange = { viewModel.setCrossfader(it) },
+                    modifier = Modifier.weight(0.27f)
+                )
+
+                DeckPanel(
+                    deck = uiState.deckB,
+                    libraryCount = uiState.localTracks.size,
+                    effectiveBpm = viewModel.effectiveBpmFor(uiState.deckB),
+                    onOpenTrackPicker = { viewModel.setTrackPickerDeck(DeckId.B) },
+                    onSwipeTrack = { delta -> viewModel.switchTrack(DeckId.B, delta) },
+                    onSeekFraction = { viewModel.seekDeckFraction(DeckId.B, it) },
+                    onScratchStart = { viewModel.onScratchStart(DeckId.B) },
+                    onScratchDelta = { viewModel.onScratchDelta(DeckId.B, it) },
+                    onScratchEnd = { viewModel.onScratchEnd(DeckId.B) },
+                    onXyMove = { x, y -> viewModel.onXyPadMove(DeckId.B, x, y) },
+                    onXyRelease = { viewModel.onXyPadRelease(DeckId.B) },
+                    onToggleShiftLock = { viewModel.toggleShiftLock(DeckId.B) },
+                    onSelectFx = { viewModel.selectDeckFx(DeckId.B, it) },
+                    onStepLoopBeats = { viewModel.stepLoopBeats(DeckId.B, it) },
+                    onToggleLoop = { viewModel.toggleLoop(DeckId.B) },
+                    onTogglePlayPause = { viewModel.togglePlayPause(DeckId.B) },
+                    modifier = Modifier.weight(0.365f)
+                )
+            }
+        }
+
+        // Dedicated full-overlay HTML Screen Viewer (dual-deck audio keeps playing underneath)
+        val activeScreen = uiState.activeScreen
+        val activeHtml = uiState.activeScreenHtml
+        if (activeScreen != null && activeHtml != null) {
+            ScreenWebViewOverlay(
+                screen = activeScreen,
+                htmlContent = activeHtml,
+                allowedRootCanonicalPath = viewModel.screensRootCanonicalPath,
+                onBackToMixer = { viewModel.closeScreen() }
+            )
+        }
+
+        // Compact floating feedback toast pill
+        AnimatedVisibility(
+            visible = !uiState.statusMessage.isNullOrBlank(),
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 14.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(ConsoleElevatedCard.copy(alpha = 0.94f))
+                    .border(1.dp, DeckACyan.copy(alpha = 0.6f), RoundedCornerShape(20.dp))
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = uiState.statusMessage.orEmpty(),
+                    color = TextPrimary,
+                    fontFamily = UiFontFamily,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+
+    // Local device song picker modal
+    val pickerDeck = uiState.trackPickerDeck
+    if (pickerDeck != null) {
+        LocalTrackPickerDialog(
+            targetDeck = pickerDeck,
+            tracks = uiState.localTracks,
+            isScanning = uiState.isScanningTracks,
+            hasAudioPermission = uiState.permissions.hasAudioPermission,
+            loadedUriA = uiState.deckA.track?.uriString,
+            loadedUriB = uiState.deckB.track?.uriString,
+            onSelectForDeck = { deckId, track ->
+                viewModel.loadTrackOnDeck(deckId, track, autoPlay = false)
+                viewModel.setTrackPickerDeck(null)
+            },
+            onBrowseAudioFile = { onPickAudioFile(pickerDeck) },
+            onRescanLibrary = { viewModel.refreshLocalLibrary(autoCueEmptyDecks = false) },
+            onRequestPermission = onRequestPermissions,
+            onDismiss = { viewModel.setTrackPickerDeck(null) }
+        )
+    }
+
+    // Master EQ & DSP settings modal
+    if (uiState.showMasterSettings) {
+        MasterSettingsDialog(
+            dspState = uiState.masterDsp,
+            onApplyPreset = { viewModel.applyMasterPreset(it) },
+            onBandChange = { idx, value -> viewModel.setMasterEqBand(idx, value) },
+            onBassBoostChange = { viewModel.setMasterBassBoost(it) },
+            onVirtualizerChange = { viewModel.setMasterVirtualizer(it) },
+            onReverbChange = { viewModel.setMasterReverb(it) },
+            onLimiterToggle = { viewModel.setMasterLimiter(it) },
+            onResetFlat = { viewModel.resetMasterDspFlat() },
+            onDismiss = { viewModel.setMasterSettingsVisible(false) }
+        )
+    }
+
+    // Runtime permission explanation fallback dialog
+    if (uiState.showPermissionDialog) {
+        PermissionsRationaleDialog(
+            permissions = uiState.permissions,
+            onRequestPermissions = {
+                viewModel.setPermissionDialogVisible(false)
+                onRequestPermissions()
+            },
+            onOpenAppSettings = {
+                viewModel.setPermissionDialogVisible(false)
+                onOpenAppSettings()
+            },
+            onDismiss = { viewModel.setPermissionDialogVisible(false) }
+        )
+    }
+}
+
+@Composable
+private fun MinimalTopBar(
+    savedScreenCount: Int,
+    screenMenuExpanded: Boolean,
+    isFullscreen: Boolean,
+    onToggleScreenMenu: () -> Unit,
+    screenMenuContent: @Composable () -> Unit,
+    onOpenMasterSettings: () -> Unit,
+    onToggleFullscreen: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(42.dp)
+            .background(ConsoleDeckSurface)
+            .padding(horizontal = 12.dp)
+    ) {
+        // Far left: App Title
+        Row(
+            modifier = Modifier.align(Alignment.CenterStart),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(DeckACyan)
+            )
+            Text(
+                text = stringResource(R.string.app_name),
+                color = TextPrimary,
+                fontFamily = DisplayFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.5.sp,
+                letterSpacing = 0.6.sp
+            )
+        }
+
+        // Center-top: Prominent "Screen" drawer/popup button
+        Box(modifier = Modifier.align(Alignment.Center)) {
+            val buttonShape = RoundedCornerShape(8.dp)
+            Row(
+                modifier = Modifier
+                    .height(30.dp)
+                    .clip(buttonShape)
+                    .background(
+                        if (screenMenuExpanded) DeckACyan.copy(alpha = 0.24f)
+                        else ConsoleControlSurface
+                    )
+                    .border(
+                        width = 1.dp,
+                        color = if (screenMenuExpanded) DeckACyan else DeckACyan.copy(alpha = 0.58f),
+                        shape = buttonShape
+                    )
+                    .clickable(onClick = onToggleScreenMenu)
+                    .padding(horizontal = 14.dp)
+                    .testTag("screen_menu_button"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.WebAsset,
+                    contentDescription = stringResource(R.string.screen_button_desc),
+                    tint = DeckACyan,
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    text = stringResource(R.string.screen_button_label),
+                    color = TextPrimary,
+                    fontFamily = DisplayFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.5.sp
+                )
+                if (savedScreenCount > 0) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(ConsoleBackgroundDeep)
+                            .border(0.8.dp, DeckACyan.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 5.dp, vertical = 0.5.dp)
+                    ) {
+                        Text(
+                            text = "$savedScreenCount",
+                            color = DeckACyan,
+                            fontFamily = MonoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.5.sp
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = Icons.Filled.ArrowDropDown,
+                    contentDescription = null,
+                    tint = TextSecondary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            if (screenMenuExpanded) {
+                screenMenuContent()
+            }
+        }
+
+        // Far right: Master EQ / Audio Settings + Fullscreen toggle ONLY
+        Row(
+            modifier = Modifier.align(Alignment.CenterEnd),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            TopBarIconChip(
+                tag = "master_settings_button",
+                onClick = onOpenMasterSettings
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Tune,
+                    contentDescription = stringResource(R.string.master_settings_desc),
+                    tint = TextPrimary,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
+            TopBarIconChip(
+                tag = "fullscreen_toggle_button",
+                onClick = onToggleFullscreen
+            ) {
+                Icon(
+                    imageVector = if (isFullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
+                    contentDescription = stringResource(R.string.fullscreen_toggle_desc),
+                    tint = TextPrimary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        // Hairline bottom rail bezel
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(ConsoleBorder)
+        )
+    }
+}
+
+@Composable
+private fun TopBarIconChip(
+    tag: String,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val shape = RoundedCornerShape(7.dp)
+    Box(
+        modifier = Modifier
+            .size(width = 36.dp, height = 30.dp)
+            .clip(shape)
+            .background(ConsoleControlSurface)
+            .border(1.dp, ConsoleBorder, shape)
+            .clickable(onClick = onClick)
+            .testTag(tag),
+        contentAlignment = Alignment.Center
+    ) {
+        content()
+    }
+}

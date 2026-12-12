@@ -1,0 +1,6 @@
+{
+  "name": "SoundBox",
+  "description": "Dual-Deck DJ Audio Mixer for local device songs with a dedicated Screen drawer for viewing user-imported HTML files.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
