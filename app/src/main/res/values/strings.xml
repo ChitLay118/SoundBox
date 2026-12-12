@@ -10,6 +10,13 @@
     <string name="delete_screen_desc">Delete %1$s</string>
     <string name="back_to_mixer">Back to Mixer</string>
     <string name="reload_screen_desc">Reload HTML screen</string>
+    <string name="zoom_in_desc">Zoom in HTML screen</string>
+    <string name="zoom_out_desc">Zoom out HTML screen</string>
+    <string name="zoom_reset_desc">Reset HTML screen zoom to 100%%</string>
+    <string name="zoom_lock_label">Lock</string>
+    <string name="zoom_locked_label">Locked</string>
+    <string name="zoom_lock_desc">Lock HTML screen zoom</string>
+    <string name="zoom_unlock_desc">Unlock HTML screen zoom</string>
     <string name="master_settings_desc">Open Master EQ and Audio Settings</string>
     <string name="fullscreen_toggle_desc">Toggle fullscreen display</string>
 

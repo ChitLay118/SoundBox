@@ -102,6 +102,8 @@ data class MixerUiState(
     val savedScreens: List<SavedScreenItem> = emptyList(),
     val activeScreen: SavedScreenItem? = null,
     val activeScreenHtml: String? = null,
+    val lockedZoomScreenIds: Set<String> = emptySet(),
+    val screenZoomScaleById: Map<String, Float> = emptyMap(),
     val showScreenMenu: Boolean = false,
     val showMasterSettings: Boolean = false,
     val trackPickerDeck: DeckId? = null,

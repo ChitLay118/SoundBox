@@ -538,6 +538,29 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(activeScreen = null, activeScreenHtml = null) }
     }
 
+    fun toggleScreenZoomLock(screenId: String) {
+        var lockedNow = false
+        _uiState.update { state ->
+            val updated = state.lockedZoomScreenIds.toMutableSet()
+            if (screenId in updated) {
+                updated.remove(screenId)
+                lockedNow = false
+            } else {
+                updated.add(screenId)
+                lockedNow = true
+            }
+            state.copy(lockedZoomScreenIds = updated)
+        }
+        postStatus(if (lockedNow) "Screen zoom locked" else "Screen zoom unlocked")
+    }
+
+    fun updateScreenZoomScale(screenId: String, ratio: Float) {
+        val clamped = ratio.coerceIn(0.5f, 3.0f)
+        _uiState.update { state ->
+            state.copy(screenZoomScaleById = state.screenZoomScaleById + (screenId to clamped))
+        }
+    }
+
     fun deleteScreen(item: SavedScreenItem) {
         viewModelScope.launch {
             val remaining = screenRepository.deleteScreen(item.id)
@@ -546,7 +569,9 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
                 state.copy(
                     savedScreens = remaining,
                     activeScreen = if (closingActive) null else state.activeScreen,
-                    activeScreenHtml = if (closingActive) null else state.activeScreenHtml
+                    activeScreenHtml = if (closingActive) null else state.activeScreenHtml,
+                    lockedZoomScreenIds = state.lockedZoomScreenIds - item.id,
+                    screenZoomScaleById = state.screenZoomScaleById - item.id
                 )
             }
             postStatus("Deleted ${item.label}")

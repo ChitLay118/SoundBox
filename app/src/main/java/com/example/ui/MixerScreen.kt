@@ -197,6 +197,10 @@ fun MixerScreen(
                 screen = activeScreen,
                 htmlContent = activeHtml,
                 allowedRootCanonicalPath = viewModel.screensRootCanonicalPath,
+                isZoomLocked = activeScreen.id in uiState.lockedZoomScreenIds,
+                savedZoomRatio = uiState.screenZoomScaleById[activeScreen.id] ?: 1f,
+                onToggleZoomLock = { viewModel.toggleScreenZoomLock(activeScreen.id) },
+                onZoomRatioChanged = { ratio -> viewModel.updateScreenZoomScale(activeScreen.id, ratio) },
                 onBackToMixer = { viewModel.closeScreen() }
             )
         }
