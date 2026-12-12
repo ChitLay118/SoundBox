@@ -34,12 +34,17 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.DeckId
 import com.example.ui.MixerScreen
 import com.example.ui.theme.SoundBoxTheme
+import com.example.update.ApkDownloadState
+import com.example.update.UpdateDownloadService
+import com.example.viewmodel.AppControlViewModel
 import com.example.viewmodel.MixerViewModel
 import kotlinx.coroutines.delay
+import java.io.File
 
 class MainActivity : ComponentActivity() {
 
     private val mixerViewModel: MixerViewModel by viewModels()
+    private val appControlViewModel: AppControlViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -48,10 +53,12 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        appControlViewModel.handleNotificationInstallIntent(intent)
 
         setContent {
             SoundBoxTheme {
                 val uiState by mixerViewModel.uiState.collectAsStateWithLifecycle()
+                val appControlState by appControlViewModel.uiState.collectAsStateWithLifecycle()
                 val lifecycleOwner = LocalLifecycleOwner.current
                 var hasPromptedStartupPermissions by rememberSaveable { mutableStateOf(false) }
                 var pendingAudioPickDeck by remember { mutableStateOf(DeckId.A) }
@@ -65,6 +72,18 @@ class MainActivity : ComponentActivity() {
                     if (!hasAudio) {
                         mixerViewModel.setPermissionDialogVisible(true)
                     }
+                }
+
+                val notificationPermissionLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestPermission()
+                ) {
+                    appControlViewModel.startOrInstallUpdate(onOpenBrowserFallback = ::openExternalUrl)
+                }
+
+                val unknownSourcesLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.StartActivityForResult()
+                ) {
+                    appControlViewModel.onResumeCheckInstallPermission()
                 }
 
                 val htmlScreenPickerLauncher = rememberLauncherForActivityResult(
@@ -83,7 +102,21 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // Sync permission grants whenever returning from system dialogs or Settings
+                // Pause active DJ Mixer playback immediately when Maintenance Kill-Switch engages
+                LaunchedEffect(appControlState.isMaintenanceLocked) {
+                    if (appControlState.isMaintenanceLocked) {
+                        mixerViewModel.pauseAllForMaintenance()
+                    }
+                }
+
+                // Launch Android's package installer when an APK download completes or user taps Install
+                LaunchedEffect(appControlState.pendingApkInstallPath) {
+                    val apkPath = appControlState.pendingApkInstallPath ?: return@LaunchedEffect
+                    appControlViewModel.consumePendingApkInstall()
+                    launchApkInstaller(apkPath)
+                }
+
+                // Sync permissions, unknown-sources toggle, and remote maintenance/update config on foreground return
                 DisposableEffect(lifecycleOwner) {
                     val observer = LifecycleEventObserver { _, event ->
                         if (event == Lifecycle.Event.ON_RESUME) {
@@ -91,6 +124,8 @@ class MainActivity : ComponentActivity() {
                                 hasAudio = hasAudioReadPermission(),
                                 hasRecord = hasRecordAudioPermission()
                             )
+                            appControlViewModel.onResumeCheckInstallPermission()
+                            appControlViewModel.refreshRemoteConfig(userInitiated = false)
                         }
                     }
                     lifecycleOwner.lifecycle.addObserver(observer)
@@ -117,6 +152,7 @@ class MainActivity : ComponentActivity() {
 
                 MixerScreen(
                     uiState = uiState,
+                    appControlState = appControlState,
                     viewModel = mixerViewModel,
                     onPickHtmlScreen = {
                         htmlScreenPickerLauncher.launch(arrayOf("text/html", "application/xhtml+xml"))
@@ -134,8 +170,84 @@ class MainActivity : ComponentActivity() {
                             Uri.fromParts("package", packageName, null)
                         )
                         startActivity(intent)
-                    }
+                    },
+                    onOpenContactLinks = {
+                        appControlViewModel.setContactDialogVisible(true)
+                    },
+                    onDismissContactLinks = {
+                        appControlViewModel.setContactDialogVisible(false)
+                    },
+                    onCheckUpdate = {
+                        appControlViewModel.refreshRemoteConfig(userInitiated = true)
+                    },
+                    onStartOrInstallUpdate = {
+                        val needsNotiPrompt = appControlState.downloadState !is ApkDownloadState.ReadyToInstall &&
+                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            !hasPostNotificationPermission()
+                        if (needsNotiPrompt) {
+                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            appControlViewModel.startOrInstallUpdate(onOpenBrowserFallback = ::openExternalUrl)
+                        }
+                    },
+                    onCancelUpdateDownload = {
+                        appControlViewModel.cancelUpdateDownload()
+                    },
+                    onRequestInstallPermission = {
+                        runCatching {
+                            unknownSourcesLauncher.launch(
+                                UpdateDownloadService.buildUnknownSourcesSettingsIntent(this@MainActivity)
+                            )
+                        }.onFailure {
+                            appControlViewModel.postStatus("Unable to open Install Unknown Apps settings")
+                        }
+                    },
+                    onInstallApk = {
+                        appControlViewModel.triggerReadyInstall()
+                    },
+                    onDismissUpdateDialog = {
+                        appControlViewModel.dismissOptionalUpdate()
+                    },
+                    onOpenExternalUrl = ::openExternalUrl
                 )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        appControlViewModel.handleNotificationInstallIntent(intent)
+    }
+
+    private fun openExternalUrl(rawUrl: String) {
+        val url = rawUrl.trim()
+        if (url.isBlank()) return
+        runCatching {
+            val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(viewIntent)
+        }.onFailure {
+            appControlViewModel.postStatus("No app available to open link")
+        }
+    }
+
+    private fun launchApkInstaller(apkPath: String) {
+        val apkFile = File(apkPath)
+        if (!apkFile.isFile) {
+            appControlViewModel.cancelUpdateDownload()
+            return
+        }
+        runCatching {
+            val installIntent = UpdateDownloadService.buildInstallApkIntent(this, apkFile)
+            startActivity(installIntent)
+        }.onFailure {
+            val fallback = appControlViewModel.uiState.value.config?.appUpdate?.preferredInstallUrl.orEmpty()
+            if (fallback.isNotBlank()) {
+                openExternalUrl(fallback)
+            } else {
+                appControlViewModel.postStatus("Unable to start APK installer")
             }
         }
     }
@@ -163,6 +275,17 @@ class MainActivity : ComponentActivity() {
             this,
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun hasPostNotificationPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
     }
 
     private fun applyImmersiveMode(fullscreen: Boolean) {

@@ -131,6 +131,8 @@ fun DeckPanel(
         SwipeableTrackHeader(
             deckId = deck.deckId,
             title = deck.track?.title,
+            isRemoteTrack = deck.track?.isRemote == true,
+            isDownloadedOffline = deck.track?.isDownloadedOffline == true,
             trackIndex = deck.trackIndex,
             libraryCount = libraryCount,
             positionMs = deck.positionMs,
@@ -272,6 +274,8 @@ fun DeckPanel(
 private fun SwipeableTrackHeader(
     deckId: DeckId,
     title: String?,
+    isRemoteTrack: Boolean,
+    isDownloadedOffline: Boolean,
     trackIndex: Int,
     libraryCount: Int,
     positionMs: Long,
@@ -407,6 +411,29 @@ private fun SwipeableTrackHeader(
                     tint = if (swipingNext) accent else TextMuted.copy(alpha = 0.55f),
                     modifier = Modifier.size(13.dp)
                 )
+            }
+
+            if (isRemoteTrack && !swipingNext && !swipingPrev) {
+                val badgeColor = if (isDownloadedOffline) com.example.ui.theme.VuGreen else FilterAmber
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(badgeColor.copy(alpha = 0.16f))
+                        .border(0.7.dp, badgeColor.copy(alpha = 0.7f), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (isDownloadedOffline) R.string.source_offline_badge
+                            else R.string.source_stream_badge
+                        ),
+                        color = badgeColor,
+                        fontFamily = MonoFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 7.5.sp,
+                        maxLines = 1
+                    )
+                }
             }
 
             if (trackIndex >= 0 && libraryCount > 1) {

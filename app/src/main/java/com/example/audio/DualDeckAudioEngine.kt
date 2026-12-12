@@ -3,6 +3,10 @@ package com.example.audio
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioAttributes as PlatformAudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.media.audiofx.AudioEffect
 import android.media.audiofx.BassBoost
 import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.Equalizer
@@ -10,17 +14,23 @@ import android.media.audiofx.PresetReverb
 import android.media.audiofx.Virtualizer
 import android.media.audiofx.Visualizer
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.media3.common.AudioAttributes
+import androidx.media3.common.AuxEffectInfo
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.example.model.DeckId
 import com.example.model.DeckUiState
 import com.example.model.FxType
@@ -42,9 +52,10 @@ data class DeckPlaybackSnapshot(
 )
 
 /**
- * Dual independent Media3 ExoPlayer audio engine allowing simultaneous mixing of two local
- * storage audio tracks with equal-power crossfading, pitch/key-lock speed control, turntable
- * scratching, beat loop wrap-around, and real-time Android AudioEffect + Visualizer metering.
+ * Dual independent Media3 ExoPlayer audio engine allowing simultaneous mixing of two audio
+ * tracks (local storage or online stream URLs) with equal-power crossfading, pitch/key-lock
+ * speed control, turntable scratching, beat loop wrap-around, real-time Android AudioEffect +
+ * Visualizer metering, and clean suspension for HTML Screen WebView audio focus.
  *
  * All AudioEffect and Visualizer binder calls execute on a dedicated daemon thread so they
  * never stall Android frame rendering or SurfaceSyncGroup transactions.
@@ -74,12 +85,19 @@ class DualDeckAudioEngine(
         var peakVu: Float = 0f
         var peakHoldTicks: Int = 0
 
+        fun zeroMeters() {
+            lastVisualizerUpdateMs = 0L
+            visualizerLevel = 0f
+            smoothedVu = 0f
+            peakVu = 0f
+            peakHoldTicks = 0
+        }
+
         fun releaseVisualizer() {
             runCatching { visualizer?.enabled = false }
             runCatching { visualizer?.release() }
             visualizer = null
-            lastVisualizerUpdateMs = 0L
-            visualizerLevel = 0f
+            zeroMeters()
         }
 
         fun releaseAll() {
@@ -111,12 +129,56 @@ class DualDeckAudioEngine(
         var hasLoadedMedia: Boolean = false
     }
 
+    private data class EffectDescriptorInfo(
+        val typeUuid: String,
+        val connectMode: String
+    )
+
+    internal data class EffectCapabilities(
+        val equalizerInsert: Boolean,
+        val bassBoostInsert: Boolean,
+        val virtualizerInsert: Boolean,
+        val reverbInsert: Boolean,
+        val reverbAuxiliary: Boolean,
+        val dynamicsInsert: Boolean
+    )
+
     private val dspExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "soundbox-dsp").apply { isDaemon = true }
     }
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private var webViewFocusRequest: AudioFocusRequest? = null
+    private val webViewFocusChangeListener = AudioManager.OnAudioFocusChangeListener { }
+
+    private val capabilities: EffectCapabilities by lazy { probeEffectCapabilities() }
+
+    @Volatile
+    private var equalizerSupported = true
+
+    @Volatile
+    private var bassBoostSupported = true
+
+    @Volatile
+    private var virtualizerSupported = true
+
+    @Volatile
+    private var reverbInsertSupported = true
+
+    @Volatile
+    private var reverbAuxSupported = true
+
+    @Volatile
+    private var dynamicsSupported = true
+
+    private var globalAuxReverb: PresetReverb? = null
 
     @Volatile
     private var released = false
+
+    @Volatile
+    private var suspendedForHtmlScreen = false
 
     @Volatile
     private var recordPermissionGranted = checkRecordPermission()
@@ -132,7 +194,16 @@ class DualDeckAudioEngine(
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent("SoundBox-Android/1.0")
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(25_000)
+        val mediaSourceFactory = DefaultMediaSourceFactory(
+            DefaultDataSource.Factory(appContext, httpFactory)
+        )
         return ExoPlayer.Builder(appContext)
+            .setMediaSourceFactory(mediaSourceFactory)
             .setAudioAttributes(attrs, /* handleAudioFocus = */ false)
             .build()
             .apply {
@@ -180,7 +251,7 @@ class DualDeckAudioEngine(
     }
 
     fun togglePlayPause(deckId: DeckId): Boolean {
-        if (released) return false
+        if (released || suspendedForHtmlScreen) return false
         val channel = channelFor(deckId)
         if (!channel.hasLoadedMedia) return false
         val player = channel.player
@@ -198,6 +269,100 @@ class DualDeckAudioEngine(
             player.play()
             scheduleAttachEffects(channel, player.audioSessionId)
             true
+        }
+    }
+
+    /**
+     * Immediately pauses both ExoPlayer decks and zeroes live meters (used by Maintenance Lock).
+     */
+    fun pauseAll() {
+        if (released) return
+        listOf(channelA, channelB).forEach { channel ->
+            channel.resumeAfterScratch = false
+            runCatching {
+                channel.player.playWhenReady = false
+                channel.player.pause()
+            }
+            channel.dsp.zeroMeters()
+        }
+    }
+
+    /**
+     * Immediately halts both ExoPlayer decks, stops all Visualizer captures and VU metering,
+     * and acquires Android audio focus so the HTML Screen WebView can play WebAudio/media cleanly.
+     */
+    fun suspendForHtmlScreen() {
+        if (released) return
+        suspendedForHtmlScreen = true
+        listOf(channelA, channelB).forEach { channel ->
+            channel.resumeAfterScratch = false
+            runCatching {
+                channel.player.playWhenReady = false
+                channel.player.pause()
+            }
+            channel.dsp.zeroMeters()
+        }
+        executeDsp {
+            channelA.dsp.releaseVisualizer()
+            channelB.dsp.releaseVisualizer()
+        }
+        requestWebViewAudioFocus()
+    }
+
+    /**
+     * Releases WebView audio focus and re-binds Visualizer metering if RECORD_AUDIO was granted.
+     * Both decks remain paused until the user explicitly hits Play on the DJ Mixer.
+     */
+    fun resumeFromHtmlScreen() {
+        if (released) return
+        suspendedForHtmlScreen = false
+        abandonWebViewAudioFocus()
+        if (recordPermissionGranted) {
+            val sessionA = channelA.player.audioSessionId
+            val sessionB = channelB.player.audioSessionId
+            executeDsp {
+                attachVisualizerLocked(channelA, sessionA)
+                attachVisualizerLocked(channelB, sessionB)
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun requestWebViewAudioFocus() {
+        val am = audioManager ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val request = webViewFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(
+                        PlatformAudioAttributes.Builder()
+                            .setUsage(PlatformAudioAttributes.USAGE_MEDIA)
+                            .setContentType(PlatformAudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build()
+                    )
+                    .setAcceptsDelayedFocusGain(true)
+                    .setOnAudioFocusChangeListener(webViewFocusChangeListener)
+                    .build()
+                    .also { webViewFocusRequest = it }
+                am.requestAudioFocus(request)
+            } else {
+                am.requestAudioFocus(
+                    webViewFocusChangeListener,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN
+                )
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun abandonWebViewAudioFocus() {
+        val am = audioManager ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                webViewFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+            } else {
+                am.abandonAudioFocus(webViewFocusChangeListener)
+            }
         }
     }
 
@@ -385,24 +550,42 @@ class DualDeckAudioEngine(
                 }
             }
 
+            val fxReverb = when {
+                !fxEngaged -> 0f
+                selectedFx == FxType.REVERB -> xyY
+                selectedFx == FxType.ECHO -> xyY * 0.65f
+                else -> 0f
+            }
+            val totalReverb = maxOf(masterReverb, fxReverb).coerceIn(0f, 1f)
+            val reverbPreset = when {
+                totalReverb < 0.12f -> PresetReverb.PRESET_NONE
+                totalReverb < 0.32f -> PresetReverb.PRESET_SMALLROOM
+                totalReverb < 0.55f -> PresetReverb.PRESET_MEDIUMROOM
+                totalReverb < 0.78f -> PresetReverb.PRESET_LARGEHALL
+                else -> PresetReverb.PRESET_PLATE
+            }
+
             rack.reverb?.let { rev ->
                 runCatching {
-                    val fxReverb = when {
-                        !fxEngaged -> 0f
-                        selectedFx == FxType.REVERB -> xyY
-                        selectedFx == FxType.ECHO -> xyY * 0.65f
-                        else -> 0f
+                    rev.preset = reverbPreset
+                    rev.enabled = reverbPreset != PresetReverb.PRESET_NONE
+                }
+            } ?: globalAuxReverb?.let { auxRev ->
+                runCatching {
+                    if (reverbPreset != PresetReverb.PRESET_NONE) {
+                        auxRev.preset = reverbPreset
                     }
-                    val total = maxOf(masterReverb, fxReverb).coerceIn(0f, 1f)
-                    val preset = when {
-                        total < 0.12f -> PresetReverb.PRESET_NONE
-                        total < 0.32f -> PresetReverb.PRESET_SMALLROOM
-                        total < 0.55f -> PresetReverb.PRESET_MEDIUMROOM
-                        total < 0.78f -> PresetReverb.PRESET_LARGEHALL
-                        else -> PresetReverb.PRESET_PLATE
+                    auxRev.enabled = reverbPreset != PresetReverb.PRESET_NONE
+                    val auxId = auxRev.id
+                    mainHandler.post {
+                        if (!released) {
+                            runCatching {
+                                channel.player.setAuxEffectInfo(
+                                    AuxEffectInfo(auxId, if (reverbPreset == PresetReverb.PRESET_NONE) 0f else totalReverb)
+                                )
+                            }
+                        }
                     }
-                    rev.preset = preset
-                    rev.enabled = preset != PresetReverb.PRESET_NONE
                 }
             }
 
@@ -483,12 +666,15 @@ class DualDeckAudioEngine(
     fun release() {
         if (released) return
         released = true
+        abandonWebViewAudioFocus()
         runCatching { channelA.player.release() }
         runCatching { channelB.player.release() }
         runCatching {
             dspExecutor.execute {
                 channelA.dsp.releaseAll()
                 channelB.dsp.releaseAll()
+                runCatching { globalAuxReverb?.release() }
+                globalAuxReverb = null
             }
             dspExecutor.shutdown()
         }
@@ -510,11 +696,33 @@ class DualDeckAudioEngine(
         }
         rack.releaseAll()
         rack.attachedSessionId = sessionId
-        rack.equalizer = runCatching { Equalizer(0, sessionId).apply { enabled = true } }.getOrNull()
-        rack.bassBoost = runCatching { BassBoost(0, sessionId) }.getOrNull()
-        rack.virtualizer = runCatching { Virtualizer(0, sessionId) }.getOrNull()
-        rack.reverb = runCatching { PresetReverb(0, sessionId) }.getOrNull()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+
+        val caps = capabilities
+        if (caps.equalizerInsert && equalizerSupported) {
+            rack.equalizer = runCatching { Equalizer(0, sessionId).apply { enabled = true } }
+                .onFailure { equalizerSupported = false }
+                .getOrNull()
+        }
+        if (caps.bassBoostInsert && bassBoostSupported) {
+            rack.bassBoost = runCatching { BassBoost(0, sessionId) }
+                .onFailure { bassBoostSupported = false }
+                .getOrNull()
+        }
+        if (caps.virtualizerInsert && virtualizerSupported) {
+            rack.virtualizer = runCatching { Virtualizer(0, sessionId) }
+                .onFailure { virtualizerSupported = false }
+                .getOrNull()
+        }
+        if (caps.reverbInsert && reverbInsertSupported) {
+            rack.reverb = runCatching { PresetReverb(0, sessionId) }
+                .onFailure { reverbInsertSupported = false }
+                .getOrNull()
+        } else if (caps.reverbAuxiliary && reverbAuxSupported && globalAuxReverb == null) {
+            globalAuxReverb = runCatching { PresetReverb(0, 0) }
+                .onFailure { reverbAuxSupported = false }
+                .getOrNull()
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && caps.dynamicsInsert && dynamicsSupported) {
             rack.dynamics = runCatching {
                 val config = DynamicsProcessing.Config.Builder(
                     DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
@@ -541,15 +749,50 @@ class DualDeckAudioEngine(
                     setLimiterAllChannelsTo(limiter)
                     enabled = true
                 }
-            }.getOrNull()
+            }.onFailure { dynamicsSupported = false }
+                .getOrNull()
         }
         if (recordPermissionGranted) {
             attachVisualizerLocked(channel, sessionId)
         }
     }
 
+    private fun probeEffectCapabilities(): EffectCapabilities {
+        val descriptors = runCatching { AudioEffect.queryEffects()?.toList().orEmpty() }
+            .getOrElse { emptyList() }
+        val infoList = descriptors.map {
+            EffectDescriptorInfo(
+                typeUuid = it.type.toString().lowercase(),
+                connectMode = it.connectMode.orEmpty()
+            )
+        }
+        return resolveCapabilities(infoList)
+    }
+
+    private fun resolveCapabilities(descriptors: List<EffectDescriptorInfo>): EffectCapabilities {
+        val eqUuid = AudioEffect.EFFECT_TYPE_EQUALIZER.toString().lowercase()
+        val bassUuid = AudioEffect.EFFECT_TYPE_BASS_BOOST.toString().lowercase()
+        val virtUuid = AudioEffect.EFFECT_TYPE_VIRTUALIZER.toString().lowercase()
+        val reverbUuid = AudioEffect.EFFECT_TYPE_PRESET_REVERB.toString().lowercase()
+        val dynUuid = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            AudioEffect.EFFECT_TYPE_DYNAMICS_PROCESSING.toString().lowercase()
+        } else {
+            ""
+        }
+        return EffectCapabilities(
+            equalizerInsert = descriptors.any { it.typeUuid == eqUuid && it.connectMode == AudioEffect.EFFECT_INSERT },
+            bassBoostInsert = descriptors.any { it.typeUuid == bassUuid && it.connectMode == AudioEffect.EFFECT_INSERT },
+            virtualizerInsert = descriptors.any { it.typeUuid == virtUuid && it.connectMode == AudioEffect.EFFECT_INSERT },
+            reverbInsert = descriptors.any { it.typeUuid == reverbUuid && it.connectMode == AudioEffect.EFFECT_INSERT },
+            reverbAuxiliary = descriptors.any { it.typeUuid == reverbUuid && it.connectMode == AudioEffect.EFFECT_AUXILIARY },
+            dynamicsInsert = dynUuid.isNotEmpty() && descriptors.any {
+                it.typeUuid == dynUuid && it.connectMode == AudioEffect.EFFECT_INSERT
+            }
+        )
+    }
+
     private fun attachVisualizerLocked(channel: DeckChannel, sessionId: Int) {
-        if (released || !recordPermissionGranted || sessionId == C.AUDIO_SESSION_ID_UNSET || sessionId == 0) return
+        if (released || suspendedForHtmlScreen || !recordPermissionGranted || sessionId == C.AUDIO_SESSION_ID_UNSET || sessionId == 0) return
         val rack = channel.dsp
         if (rack.visualizer != null) return
         rack.visualizer = runCatching {

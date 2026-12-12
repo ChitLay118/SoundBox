@@ -13,6 +13,8 @@
     <string name="zoom_in_desc">Zoom in HTML screen</string>
     <string name="zoom_out_desc">Zoom out HTML screen</string>
     <string name="zoom_reset_desc">Reset HTML screen zoom to 100%%</string>
+    <string name="zoom_reset_100_label">100%</string>
+    <string name="zoom_slider_desc">Adjust HTML screen zoom from minus 500%% to plus 1000%%</string>
     <string name="zoom_lock_label">Lock</string>
     <string name="zoom_locked_label">Locked</string>
     <string name="zoom_lock_desc">Lock HTML screen zoom</string>
@@ -27,6 +29,8 @@
     <string name="swipe_track_hint">Swipe header left or right to switch songs</string>
     <string name="prev_track_hint">Previous</string>
     <string name="next_track_hint">Next</string>
+    <string name="source_stream_badge">STREAM</string>
+    <string name="source_offline_badge">OFFLINE</string>
     <string name="play_desc">Play track</string>
     <string name="pause_desc">Pause track</string>
     <string name="shift_lock_desc">Hold lock XY effects pad</string>
@@ -55,17 +59,26 @@
     <string name="eq_filter_mm">စစ်ထုတ်ကိရိယာ</string>
     <string name="eq_filter_compact">FILTER</string>
 
-    <!-- Local Music Picker Dialog -->
+    <!-- Dual Music Library Picker Dialog -->
     <string name="track_picker_title">Load Song to Deck %1$s</string>
-    <string name="search_songs_hint">Search songs or artists</string>
+    <string name="tab_phone_music">Phone Music</string>
+    <string name="tab_online_catalog">Online Catalog</string>
+    <string name="tab_online_catalog_placeholder">517+ Tracks</string>
+    <string name="search_songs_hint">Search title, artist, or album</string>
     <string name="browse_audio_file">Browse File</string>
-    <string name="rescan_library_desc">Rescan device music library</string>
+    <string name="rescan_library_desc">Refresh active music list</string>
     <string name="close_dialog_desc">Close dialog</string>
     <string name="grant_audio_permission">Grant Storage Access</string>
     <string name="empty_library_title">No audio files found</string>
     <string name="empty_library_body">Allow audio permission to list songs on your device, or tap Browse File to load an audio track directly.</string>
     <string name="no_matching_songs">No songs match your search.</string>
     <string name="scanning_songs">Scanning device audio…</string>
+    <string name="loading_online_catalog">Loading online music catalog…</string>
+    <string name="catalog_error_title">Could not load online catalog</string>
+    <string name="retry_label">Retry</string>
+    <string name="download_label">Download</string>
+    <string name="downloaded_check_label">Downloaded ✓</string>
+    <string name="download_track_desc">Download %1$s for offline playback</string>
     <string name="deck_a_short">Deck A</string>
     <string name="deck_b_short">Deck B</string>
 
@@ -91,4 +104,46 @@
     <string name="not_now_label">Not Now</string>
     <string name="allow_permissions_label">Allow Access</string>
     <string name="open_settings_label">App Settings</string>
+
+    <!-- Contact & Community Links -->
+    <string name="contact_button_desc">Contact and official community channels</string>
+    <string name="contact_dialog_title">ဆက်သွယ်ရန် &amp; Official Channels</string>
+    <string name="contact_dialog_subtitle">SoundBox Support နှင့် Update သတင်းများ ရယူရန်</string>
+    <string name="contact_telegram_direct">Telegram</string>
+    <string name="contact_telegram_direct_sub">Direct Support · @waiyanfelix</string>
+    <string name="contact_telegram_official">Telegram Official Channel</string>
+    <string name="contact_telegram_official_sub">Official Announcements &amp; Community</string>
+    <string name="contact_soundbox_channel">SoundBox Channel</string>
+    <string name="contact_soundbox_channel_sub">SoundBox Releases · @novanexsoundbox</string>
+    <string name="contact_tiktok_tech">TikTok · Novanex Tech</string>
+    <string name="contact_tiktok_tech_sub">Tutorials &amp; Demos · @novanextech</string>
+    <string name="contact_tiktok_2">TikTok · Novanex 2.0</string>
+    <string name="contact_tiktok_2_sub">Updates &amp; Clips · @novanex2.0</string>
+
+    <!-- Remote Maintenance & In-App Update -->
+    <string name="check_update_desc">Check for SoundBox app updates</string>
+    <string name="checking_update_status">Update စစ်ဆေးနေပါသည်…</string>
+    <string name="already_latest_version">SoundBox v%1$s သည် နောက်ဆုံးဗားရှင်း ဖြစ်ပါသည်</string>
+    <string name="update_check_offline">အင်တာနက်ချိတ်ဆက်မှု မရှိသဖြင့် Update မစစ်နိုင်ပါ</string>
+    <string name="maintenance_retry">Retry / ပြန်စစ်မည်</string>
+    <string name="maintenance_contact">Contact / ဆက်သွယ်ရန်</string>
+    <string name="maintenance_checking">စစ်ဆေးနေပါသည်…</string>
+    <string name="update_version_badge">v%1$s → v%2$s</string>
+    <string name="update_force_notice">ဤ Update သည် မဖြစ်မနေ တင်ရမည့် ဗားရှင်း ဖြစ်ပါသည်</string>
+    <string name="update_later">Later / နောက်မှ</string>
+    <string name="update_now">Update Now / အခုပဲ Update လုပ်မယ်</string>
+    <string name="update_downloading_title">Update Download ဆွဲနေပါသည်…</string>
+    <string name="update_background_noti_hint">App အပြင်ထွက်သွားလည်း နောက်ခံ Notification တွင် ဆက်လက် Download ဆွဲပေးနေပါမည်။</string>
+    <string name="update_ready_title">Download ပြီးပါပြီ ✓</string>
+    <string name="update_install_now">Install Update / ယခု Install လုပ်မည်</string>
+    <string name="update_install_perm_needed">App ထဲမှ တိုက်ရိုက် Install လုပ်ရန် \"Install unknown apps\" ခွင့်ပြုချက် ပေးရန် လိုအပ်ပါသည်။</string>
+    <string name="update_grant_install_perm">Permission ပေးမည်</string>
+    <string name="update_open_browser">Browser ဖြင့် ဖွင့်မည်</string>
+    <string name="update_cancel_download">ပယ်ဖျက်မည်</string>
+    <string name="update_noti_channel_name">SoundBox App Updates</string>
+    <string name="update_noti_channel_desc">Shows download progress and install prompt for SoundBox updates</string>
+    <string name="update_noti_downloading">SoundBox v%1$s Download ဆွဲနေပါသည်</string>
+    <string name="update_noti_ready_title">SoundBox v%1$s Download ပြီးပါပြီ</string>
+    <string name="update_noti_ready_body">App ထဲသို့ ဝင်၍ ယခု Install လုပ်ရန် နှိပ်ပါ</string>
+    <string name="update_noti_failed_title">SoundBox Update Download မအောင်မြင်ပါ</string>
 </resources>

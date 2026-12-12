@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,15 +19,19 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.WebAsset
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -40,15 +45,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.RemoteAppStatus
 import com.example.model.DeckId
 import com.example.model.MixerUiState
+import com.example.model.MusicSourceTab
 import com.example.ui.components.CenterMixerConsole
 import com.example.ui.components.DeckPanel
 import com.example.ui.components.ScreenMenuPopup
 import com.example.ui.components.ScreenWebViewOverlay
+import com.example.ui.modals.ContactLinksDialog
 import com.example.ui.modals.LocalTrackPickerDialog
+import com.example.ui.modals.MaintenanceLockOverlay
 import com.example.ui.modals.MasterSettingsDialog
 import com.example.ui.modals.PermissionsRationaleDialog
+import com.example.ui.modals.UpdateAvailableDialog
 import com.example.ui.theme.ConsoleBackground
 import com.example.ui.theme.ConsoleBackgroundDeep
 import com.example.ui.theme.ConsoleBorder
@@ -57,10 +67,12 @@ import com.example.ui.theme.ConsoleDeckSurface
 import com.example.ui.theme.ConsoleElevatedCard
 import com.example.ui.theme.DeckACyan
 import com.example.ui.theme.DisplayFontFamily
+import com.example.ui.theme.FilterAmber
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.UiFontFamily
+import com.example.viewmodel.AppControlUiState
 import com.example.viewmodel.MixerViewModel
 
 /**
@@ -71,11 +83,21 @@ import com.example.viewmodel.MixerViewModel
 @Composable
 fun MixerScreen(
     uiState: MixerUiState,
+    appControlState: AppControlUiState,
     viewModel: MixerViewModel,
     onPickHtmlScreen: () -> Unit,
     onPickAudioFile: (DeckId) -> Unit,
     onRequestPermissions: () -> Unit,
-    onOpenAppSettings: () -> Unit
+    onOpenAppSettings: () -> Unit,
+    onOpenContactLinks: () -> Unit,
+    onDismissContactLinks: () -> Unit,
+    onCheckUpdate: () -> Unit,
+    onStartOrInstallUpdate: () -> Unit,
+    onCancelUpdateDownload: () -> Unit,
+    onRequestInstallPermission: () -> Unit,
+    onInstallApk: () -> Unit,
+    onDismissUpdateDialog: () -> Unit,
+    onOpenExternalUrl: (String) -> Unit
 ) {
     val insetModifier = if (uiState.isFullscreen) {
         Modifier.windowInsetsPadding(WindowInsets.displayCutout)
@@ -90,11 +112,15 @@ fun MixerScreen(
             .then(insetModifier)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Minimal Top Bar: Title (left), Screen menu button (center), Master EQ + Fullscreen (right)
+            // Minimal Top Bar: Title + Contact & Update icons (left), Screen menu button (center), Master EQ + Fullscreen (right)
             MinimalTopBar(
                 savedScreenCount = uiState.savedScreens.size,
                 screenMenuExpanded = uiState.showScreenMenu,
                 isFullscreen = uiState.isFullscreen,
+                isCheckingUpdate = appControlState.isCheckingConfig,
+                updateAvailable = appControlState.updateAvailable,
+                onOpenContactLinks = onOpenContactLinks,
+                onCheckUpdate = onCheckUpdate,
                 onToggleScreenMenu = { viewModel.setScreenMenuVisible(!uiState.showScreenMenu) },
                 screenMenuContent = {
                     ScreenMenuPopup(
@@ -123,7 +149,9 @@ fun MixerScreen(
             ) {
                 DeckPanel(
                     deck = uiState.deckA,
-                    libraryCount = uiState.localTracks.size,
+                    libraryCount = if (uiState.deckA.sourceTab == MusicSourceTab.ONLINE_CATALOG &&
+                        uiState.remoteCatalogTracks.isNotEmpty()
+                    ) uiState.remoteCatalogTracks.size else uiState.localTracks.size,
                     effectiveBpm = viewModel.effectiveBpmFor(uiState.deckA),
                     onOpenTrackPicker = { viewModel.setTrackPickerDeck(DeckId.A) },
                     onSwipeTrack = { delta -> viewModel.switchTrack(DeckId.A, delta) },
@@ -169,7 +197,9 @@ fun MixerScreen(
 
                 DeckPanel(
                     deck = uiState.deckB,
-                    libraryCount = uiState.localTracks.size,
+                    libraryCount = if (uiState.deckB.sourceTab == MusicSourceTab.ONLINE_CATALOG &&
+                        uiState.remoteCatalogTracks.isNotEmpty()
+                    ) uiState.remoteCatalogTracks.size else uiState.localTracks.size,
                     effectiveBpm = viewModel.effectiveBpmFor(uiState.deckB),
                     onOpenTrackPicker = { viewModel.setTrackPickerDeck(DeckId.B) },
                     onSwipeTrack = { delta -> viewModel.switchTrack(DeckId.B, delta) },
@@ -189,7 +219,7 @@ fun MixerScreen(
             }
         }
 
-        // Dedicated full-overlay HTML Screen Viewer (dual-deck audio keeps playing underneath)
+        // Dedicated full-overlay HTML Screen Viewer (DJ mixer audio is suspended while open)
         val activeScreen = uiState.activeScreen
         val activeHtml = uiState.activeScreenHtml
         if (activeScreen != null && activeHtml != null) {
@@ -198,16 +228,27 @@ fun MixerScreen(
                 htmlContent = activeHtml,
                 allowedRootCanonicalPath = viewModel.screensRootCanonicalPath,
                 isZoomLocked = activeScreen.id in uiState.lockedZoomScreenIds,
-                savedZoomRatio = uiState.screenZoomScaleById[activeScreen.id] ?: 1f,
+                savedZoomPercent = uiState.screenZoomPercentById[activeScreen.id] ?: 100,
                 onToggleZoomLock = { viewModel.toggleScreenZoomLock(activeScreen.id) },
-                onZoomRatioChanged = { ratio -> viewModel.updateScreenZoomScale(activeScreen.id, ratio) },
+                onZoomPercentChanged = { pct -> viewModel.updateScreenZoomPercent(activeScreen.id, pct) },
                 onBackToMixer = { viewModel.closeScreen() }
             )
         }
 
+        // Maintenance Lock / Kill-Switch overlay takes highest priority
+        if (appControlState.isMaintenanceLocked) {
+            MaintenanceLockOverlay(
+                status = appControlState.config?.appStatus ?: RemoteAppStatus(),
+                isChecking = appControlState.isCheckingConfig,
+                onRetry = onCheckUpdate,
+                onContact = onOpenExternalUrl
+            )
+        }
+
         // Compact floating feedback toast pill
+        val activeStatusMessage = appControlState.statusMessage ?: uiState.statusMessage
         AnimatedVisibility(
-            visible = !uiState.statusMessage.isNullOrBlank(),
+            visible = !activeStatusMessage.isNullOrBlank(),
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
@@ -222,7 +263,7 @@ fun MixerScreen(
                     .padding(horizontal = 14.dp, vertical = 6.dp)
             ) {
                 Text(
-                    text = uiState.statusMessage.orEmpty(),
+                    text = activeStatusMessage.orEmpty(),
                     color = TextPrimary,
                     fontFamily = UiFontFamily,
                     fontWeight = FontWeight.Medium,
@@ -234,22 +275,41 @@ fun MixerScreen(
         }
     }
 
-    // Local device song picker modal
+    // Dual music source picker modal (Phone Music + Online Catalog)
     val pickerDeck = uiState.trackPickerDeck
     if (pickerDeck != null) {
         LocalTrackPickerDialog(
             targetDeck = pickerDeck,
-            tracks = uiState.localTracks,
-            isScanning = uiState.isScanningTracks,
+            selectedTab = uiState.selectedLibraryTab,
+            localTracks = uiState.localTracks,
+            isScanningLocal = uiState.isScanningTracks,
             hasAudioPermission = uiState.permissions.hasAudioPermission,
+            remoteTracks = uiState.remoteCatalogTracks,
+            isLoadingCatalog = uiState.isLoadingCatalog,
+            catalogError = uiState.catalogError,
+            downloadStates = uiState.downloadStates,
             loadedUriA = uiState.deckA.track?.uriString,
             loadedUriB = uiState.deckB.track?.uriString,
-            onSelectForDeck = { deckId, track ->
+            loadedRemoteIdA = uiState.deckA.track?.remoteCatalogId,
+            loadedRemoteIdB = uiState.deckB.track?.remoteCatalogId,
+            onSelectTab = { viewModel.selectLibraryTab(it) },
+            onSelectLocalForDeck = { deckId, track ->
                 viewModel.loadTrackOnDeck(deckId, track, autoPlay = false)
                 viewModel.setTrackPickerDeck(null)
             },
+            onSelectCatalogForDeck = { deckId, remoteTrack ->
+                viewModel.loadCatalogTrackOnDeck(deckId, remoteTrack, autoPlay = false)
+                viewModel.setTrackPickerDeck(null)
+            },
+            onDownloadCatalogTrack = { viewModel.downloadCatalogTrack(it) },
             onBrowseAudioFile = { onPickAudioFile(pickerDeck) },
-            onRescanLibrary = { viewModel.refreshLocalLibrary(autoCueEmptyDecks = false) },
+            onRefreshActiveTab = {
+                if (uiState.selectedLibraryTab == MusicSourceTab.ONLINE_CATALOG) {
+                    viewModel.loadOnlineCatalog(forceRefresh = true)
+                } else {
+                    viewModel.refreshLocalLibrary(autoCueEmptyDecks = false)
+                }
+            },
             onRequestPermission = onRequestPermissions,
             onDismiss = { viewModel.setTrackPickerDeck(null) }
         )
@@ -271,7 +331,7 @@ fun MixerScreen(
     }
 
     // Runtime permission explanation fallback dialog
-    if (uiState.showPermissionDialog) {
+    if (uiState.showPermissionDialog && !appControlState.isMaintenanceLocked) {
         PermissionsRationaleDialog(
             permissions = uiState.permissions,
             onRequestPermissions = {
@@ -285,6 +345,30 @@ fun MixerScreen(
             onDismiss = { viewModel.setPermissionDialogVisible(false) }
         )
     }
+
+    // Contact & Official Community Channels dialog
+    if (appControlState.showContactDialog && !appControlState.isMaintenanceLocked) {
+        ContactLinksDialog(
+            onOpenUrl = onOpenExternalUrl,
+            onDismiss = onDismissContactLinks
+        )
+    }
+
+    // Remote App Update prompt (Optional or Force Update)
+    val remoteUpdate = appControlState.config?.appUpdate
+    if (appControlState.showUpdateDialog && !appControlState.isMaintenanceLocked && remoteUpdate != null) {
+        UpdateAvailableDialog(
+            update = remoteUpdate,
+            downloadState = appControlState.downloadState,
+            needsInstallPermission = appControlState.needsInstallPermission,
+            onStartOrInstallUpdate = onStartOrInstallUpdate,
+            onCancelDownload = onCancelUpdateDownload,
+            onRequestInstallPermission = onRequestInstallPermission,
+            onInstallApk = onInstallApk,
+            onOpenBrowser = onOpenExternalUrl,
+            onDismiss = onDismissUpdateDialog
+        )
+    }
 }
 
 @Composable
@@ -292,6 +376,10 @@ private fun MinimalTopBar(
     savedScreenCount: Int,
     screenMenuExpanded: Boolean,
     isFullscreen: Boolean,
+    isCheckingUpdate: Boolean,
+    updateAvailable: Boolean,
+    onOpenContactLinks: () -> Unit,
+    onCheckUpdate: () -> Unit,
     onToggleScreenMenu: () -> Unit,
     screenMenuContent: @Composable () -> Unit,
     onOpenMasterSettings: () -> Unit,
@@ -304,26 +392,77 @@ private fun MinimalTopBar(
             .background(ConsoleDeckSurface)
             .padding(horizontal = 12.dp)
     ) {
-        // Far left: App Title
+        // Far left: App Title + slightly spaced Contact icon + Update Check icon beside it
         Row(
             modifier = Modifier.align(Alignment.CenterStart),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(DeckACyan)
-            )
-            Text(
-                text = stringResource(R.string.app_name),
-                color = TextPrimary,
-                fontFamily = DisplayFontFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 15.5.sp,
-                letterSpacing = 0.6.sp
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(DeckACyan)
+                )
+                Text(
+                    text = stringResource(R.string.app_name),
+                    color = TextPrimary,
+                    fontFamily = DisplayFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.5.sp,
+                    letterSpacing = 0.6.sp
+                )
+            }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            TopBarIconChip(
+                tag = "contact_links_button",
+                onClick = onOpenContactLinks
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Forum,
+                    contentDescription = stringResource(R.string.contact_button_desc),
+                    tint = DeckACyan,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.width(6.dp))
+
+            TopBarIconChip(
+                tag = "check_update_button",
+                onClick = onCheckUpdate
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    if (isCheckingUpdate) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = DeckACyan
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.SystemUpdate,
+                            contentDescription = stringResource(R.string.check_update_desc),
+                            tint = if (updateAvailable) FilterAmber else TextPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    if (updateAvailable && !isCheckingUpdate) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(FilterAmber)
+                        )
+                    }
+                }
+            }
         }
 
         // Center-top: Prominent "Screen" drawer/popup button

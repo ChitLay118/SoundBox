@@ -1,10 +1,16 @@
 package com.example
 
 import com.example.audio.DualDeckAudioEngine
+import com.example.data.RemoteAppUpdate
+import com.example.data.RemoteConfigRepository
 import com.example.data.SavedScreenRepository
+import com.example.data.TrackDownloader
 import com.example.model.MASTER_EQ_PRESETS
 import com.example.model.buildSeededWaveformShape
+import com.example.model.formatFileSize
 import com.example.model.formatTimeMs
+import com.example.ui.components.ScreenZoomMath
+import com.example.update.UpdateDownloadService
 import com.example.viewmodel.MixerViewModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -70,5 +76,77 @@ class ExampleUnitTest {
     fun binaryNullByteCheck_distinguishesHtmlFromBinary() {
         assertFalse(SavedScreenRepository.containsBinaryNullByte("<!doctype html><html></html>".toByteArray()))
         assertTrue(SavedScreenRepository.containsBinaryNullByte(byteArrayOf(0x48, 0x00, 0x49)))
+    }
+
+    @Test
+    fun screenZoomMath_mapsExtremeRangeFromMinus500ToPlus1000() {
+        assertEquals(0.05f, ScreenZoomMath.zoomPercentToScale(-500), 0.0001f)
+        assertEquals(1.0f, ScreenZoomMath.zoomPercentToScale(100), 0.0001f)
+        assertEquals(10.0f, ScreenZoomMath.zoomPercentToScale(1000), 0.0001f)
+
+        assertEquals(5, ScreenZoomMath.zoomPercentToInitialScale(-500))
+        assertEquals(100, ScreenZoomMath.zoomPercentToInitialScale(100))
+        assertEquals(1000, ScreenZoomMath.zoomPercentToInitialScale(1000))
+
+        assertEquals(0f, ScreenZoomMath.zoomPercentToSlider(-500), 0.001f)
+        assertEquals(0.4f, ScreenZoomMath.zoomPercentToSlider(100), 0.001f)
+        assertEquals(1.0f, ScreenZoomMath.zoomPercentToSlider(1000), 0.001f)
+
+        assertEquals(-500, ScreenZoomMath.sliderToZoomPercent(0f))
+        assertEquals(100, ScreenZoomMath.sliderToZoomPercent(0.4f))
+        assertEquals(1000, ScreenZoomMath.sliderToZoomPercent(1.0f))
+
+        assertEquals("-500%", ScreenZoomMath.formatZoomPercent(-500))
+        assertEquals("100%", ScreenZoomMath.formatZoomPercent(100))
+        assertEquals("+1000%", ScreenZoomMath.formatZoomPercent(1000))
+    }
+
+    @Test
+    fun trackDownloaderHelpers_sanitizeFilenamesAndValidateSizes() {
+        assertEquals("song.mp3", TrackDownloader.sanitizeFilename("../../evil/song.mp3", 1L, "mp3"))
+        assertEquals("track_42.flac", TrackDownloader.sanitizeFilename("...", 42L, "flac"))
+        assertEquals("track_title.mp3", TrackDownloader.sanitizeFilename("track_title", 5L, "mp3"))
+
+        assertFalse(TrackDownloader.isAcceptableSize(0L, 1000L))
+        assertFalse(TrackDownloader.isAcceptableSize(500L, 1000L))
+        assertTrue(TrackDownloader.isAcceptableSize(950L, 1000L))
+        assertTrue(TrackDownloader.isAcceptableSize(1024L, 0L))
+
+        assertEquals("149 KB", formatFileSize(152_474L))
+        assertEquals("4.5 MB", formatFileSize((4.5 * 1024 * 1024).toLong()))
+    }
+
+    @Test
+    fun remoteControlHelpers_sanitizeUrlsAndFormatApkFilenames() {
+        assertEquals(
+            "https://github.com/org/repo/releases/download/v2/app.apk",
+            RemoteConfigRepository.sanitizeUrl("[apk](https://github.com/org/repo/releases/download/v2/app.apk)")
+        )
+        assertEquals("https://t.me/waiyanfelix", RemoteConfigRepository.sanitizeUrl("  https://t.me/waiyanfelix "))
+
+        assertEquals(5, RemoteConfigRepository.CONTACT_LINKS.size)
+        assertTrue(RemoteConfigRepository.CONTACT_LINKS.any { it.url == "https://t.me/waiyanfelix" })
+        assertTrue(RemoteConfigRepository.CONTACT_LINKS.any { it.url == "https://t.me/novanexsoundbox" })
+
+        val withDirectApk = RemoteAppUpdate(
+            latestVersionCode = 2,
+            latestVersionName = "2.0",
+            downloadUrl = "https://github.com/org/repo/releases/latest",
+            directApkUrl = "https://github.com/org/repo/releases/download/v2/app.apk"
+        )
+        assertTrue(withDirectApk.hasDirectApkDownload)
+        assertEquals("https://github.com/org/repo/releases/download/v2/app.apk", withDirectApk.preferredInstallUrl)
+
+        val fallbackWebOnly = RemoteAppUpdate(
+            latestVersionCode = 2,
+            latestVersionName = "2.0",
+            downloadUrl = "https://github.com/org/repo/releases/latest",
+            directApkUrl = ""
+        )
+        assertFalse(fallbackWebOnly.hasDirectApkDownload)
+        assertEquals("https://github.com/org/repo/releases/latest", fallbackWebOnly.preferredInstallUrl)
+
+        assertEquals("SoundBox-v2.0.1-c12.apk", UpdateDownloadService.buildApkFileName("2.0.1", 12))
+        assertEquals("SoundBox-v1.0_beta-c3.apk", UpdateDownloadService.buildApkFileName("1.0 beta", 3))
     }
 }

@@ -221,9 +221,81 @@ fun ScreenMenuPopup(
 }
 
 /**
- * Full-overlay WebView Screen Viewer rendered above the live DJ mixer without interrupting
- * dual-deck audio playback. Supports Zoom In, Zoom Out, 100% Reset, and Zoom Lock (which
- * prevents accidental pinch/double-tap zooming while preserving the current zoom scale).
+ * Pure zoom math mapping the user-facing `-500% .. +1000%` extreme zoom range
+ * smoothly onto WebView scale factors (`0.05f .. 10.0f`) and a normalized slider (`0f .. 1f`)
+ * with `100%` anchored cleanly at `0.4f`.
+ */
+object ScreenZoomMath {
+    const val MIN_PERCENT = -500
+    const val DEFAULT_PERCENT = 100
+    const val MAX_PERCENT = 1000
+    private const val DEFAULT_SLIDER_POS = 0.4f
+
+    fun clampPercent(percent: Int): Int = percent.coerceIn(MIN_PERCENT, MAX_PERCENT)
+
+    fun zoomPercentToScale(percent: Int): Float {
+        val p = clampPercent(percent)
+        return if (p <= DEFAULT_PERCENT) {
+            val t = (p - MIN_PERCENT).toFloat() / (DEFAULT_PERCENT - MIN_PERCENT).toFloat()
+            (0.05f + t * 0.95f).coerceIn(0.05f, 1.0f)
+        } else {
+            (p.toFloat() / 100f).coerceIn(1.0f, 10.0f)
+        }
+    }
+
+    fun zoomPercentToInitialScale(percent: Int): Int {
+        return (zoomPercentToScale(percent) * 100f).roundToInt().coerceIn(5, 1000)
+    }
+
+    fun zoomPercentToSlider(percent: Int): Float {
+        val p = clampPercent(percent)
+        return if (p <= DEFAULT_PERCENT) {
+            val t = (p - MIN_PERCENT).toFloat() / (DEFAULT_PERCENT - MIN_PERCENT).toFloat()
+            (t * DEFAULT_SLIDER_POS).coerceIn(0f, DEFAULT_SLIDER_POS)
+        } else {
+            val t = (p - DEFAULT_PERCENT).toFloat() / (MAX_PERCENT - DEFAULT_PERCENT).toFloat()
+            (DEFAULT_SLIDER_POS + t * (1f - DEFAULT_SLIDER_POS)).coerceIn(DEFAULT_SLIDER_POS, 1f)
+        }
+    }
+
+    fun sliderToZoomPercent(slider: Float): Int {
+        val s = slider.coerceIn(0f, 1f)
+        val raw = if (s <= DEFAULT_SLIDER_POS) {
+            val t = s / DEFAULT_SLIDER_POS
+            MIN_PERCENT + t * (DEFAULT_PERCENT - MIN_PERCENT)
+        } else {
+            val t = (s - DEFAULT_SLIDER_POS) / (1f - DEFAULT_SLIDER_POS)
+            DEFAULT_PERCENT + t * (MAX_PERCENT - DEFAULT_PERCENT)
+        }
+        // Snap gently near 100% for effortless reset while dragging
+        val rounded = raw.roundToInt()
+        return if (abs(rounded - DEFAULT_PERCENT) <= 8) DEFAULT_PERCENT else clampPercent(rounded)
+    }
+
+    fun stepZoomPercent(current: Int, direction: Int): Int {
+        val p = clampPercent(current)
+        val step = when {
+            direction > 0 && p >= 500 -> 100
+            direction < 0 && p > 500 -> 100
+            direction > 0 && p >= 200 -> 50
+            direction < 0 && p > 200 -> 50
+            else -> 25
+        }
+        val next = p + if (direction >= 0) step else -step
+        return clampPercent(next)
+    }
+
+    fun formatZoomPercent(percent: Int): String {
+        val p = clampPercent(percent)
+        return if (p > 100) "+$p%" else "$p%"
+    }
+}
+
+/**
+ * Full-overlay WebView Screen Viewer rendered exclusively when an HTML screen is opened.
+ * Dual-deck DJ mixer audio and tickers are suspended while this screen is active so the
+ * WebView gets uninterrupted audio focus. Provides extreme zoom (`-500%` to `+1000%`),
+ * smooth slider, `Reset 100%`, and `Zoom Lock` controls ONLY inside this viewer.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -232,9 +304,9 @@ fun ScreenWebViewOverlay(
     htmlContent: String,
     allowedRootCanonicalPath: String,
     isZoomLocked: Boolean,
-    savedZoomRatio: Float,
+    savedZoomPercent: Int,
     onToggleZoomLock: () -> Unit,
-    onZoomRatioChanged: (Float) -> Unit,
+    onZoomPercentChanged: (Int) -> Unit,
     onBackToMixer: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -244,21 +316,13 @@ fun ScreenWebViewOverlay(
     var lastLoadedKey by remember { mutableStateOf("") }
     var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
-
-    var baseScale by remember(screen.id) { mutableStateOf<Float?>(null) }
-    var currentScale by remember(screen.id) { mutableStateOf<Float?>(null) }
-    var lockedTargetScale by remember(screen.id) { mutableStateOf<Float?>(null) }
     var zoomPercent by remember(screen.id) {
-        mutableIntStateOf((savedZoomRatio.coerceIn(0.5f, 3.0f) * 100f).roundToInt())
+        mutableIntStateOf(ScreenZoomMath.clampPercent(savedZoomPercent))
     }
-    var canZoomIn by remember(screen.id) { mutableStateOf(true) }
-    var canZoomOut by remember(screen.id) { mutableStateOf(savedZoomRatio > 1.02f) }
-    var hasAppliedSavedZoom by remember(screen.id) { mutableStateOf(false) }
-    var isRestoringLockedScale by remember(screen.id) { mutableStateOf(false) }
 
     val latestIsZoomLocked by rememberUpdatedState(isZoomLocked)
-    val latestSavedZoomRatio by rememberUpdatedState(savedZoomRatio)
-    val latestOnZoomRatioChanged by rememberUpdatedState(onZoomRatioChanged)
+    val latestZoomPercent by rememberUpdatedState(zoomPercent)
+    val latestOnZoomPercentChanged by rememberUpdatedState(onZoomPercentChanged)
 
     val fileChooserLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
@@ -267,26 +331,31 @@ fun ScreenWebViewOverlay(
         pendingFileCallback = null
     }
 
+    fun applyZoomToWebView(wv: WebView, percent: Int, locked: Boolean) {
+        val clamped = ScreenZoomMath.clampPercent(percent)
+        val scale = ScreenZoomMath.zoomPercentToScale(clamped)
+        wv.setInitialScale(ScreenZoomMath.zoomPercentToInitialScale(clamped))
+        wv.settings.setSupportZoom(!locked)
+        wv.evaluateJavascript(buildApplyZoomJs(scale = scale, reset = clamped == ScreenZoomMath.DEFAULT_PERCENT, locked = locked), null)
+    }
+
+    fun commitZoomPercent(nextPercent: Int) {
+        if (latestIsZoomLocked) return
+        val clamped = ScreenZoomMath.clampPercent(nextPercent)
+        zoomPercent = clamped
+        latestOnZoomPercentChanged(clamped)
+        webViewRef?.let { wv -> applyZoomToWebView(wv, clamped, false) }
+    }
+
     LaunchedEffect(isZoomLocked, webViewRef) {
         val wv = webViewRef ?: return@LaunchedEffect
-        if (isZoomLocked) {
-            @Suppress("DEPRECATION")
-            val activeScale = currentScale ?: wv.scale.takeIf { it > 0f }
-            if (activeScale != null) {
-                lockedTargetScale = activeScale
-            }
-            wv.evaluateJavascript(JS_LOCK_TOUCH_ZOOM, null)
-        } else {
-            lockedTargetScale = null
-            wv.evaluateJavascript(JS_UNLOCK_TOUCH_ZOOM, null)
+        wv.settings.setSupportZoom(!isZoomLocked)
+        wv.evaluateJavascript(
+            if (isZoomLocked) JS_LOCK_TOUCH_ZOOM else JS_UNLOCK_TOUCH_ZOOM,
+            null
+        )
+        if (!isZoomLocked) {
             wv.evaluateJavascript(JS_ALLOW_VIEWPORT_ZOOM, null)
-            wv.post {
-                val base = baseScale ?: 1f
-                @Suppress("DEPRECATION")
-                val ratio = (wv.scale / base).coerceIn(0.5f, 3.0f)
-                canZoomIn = wv.canZoomIn() || ratio < 2.95f
-                canZoomOut = wv.canZoomOut() || ratio > 0.55f
-            }
         }
     }
 
@@ -304,35 +373,21 @@ fun ScreenWebViewOverlay(
         }
     }
 
-    fun syncZoomMetrics(wv: WebView) {
-        wv.post {
-            @Suppress("DEPRECATION")
-            val measured = wv.scale.takeIf { it > 0f } ?: return@post
-            val base = baseScale ?: measured.also { baseScale = it }
-            val ratio = (measured / base).coerceIn(0.5f, 3.0f)
-            currentScale = measured
-            zoomPercent = (ratio * 100f).roundToInt()
-            latestOnZoomRatioChanged(ratio)
-            canZoomIn = wv.canZoomIn() || ratio < 2.95f
-            canZoomOut = wv.canZoomOut() || ratio > 0.55f
-        }
-    }
-
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(ConsoleBackground)
             .testTag("screen_webview_overlay")
     ) {
-        // Overlay control bar: Back to Mixer | Screen title | Zoom (- / % / + / Lock) | Reload
+        // Overlay control bar: Back | Title | [-] Slider [100%] [+] | Lock | Reload
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(46.dp)
+                .height(48.dp)
                 .background(ConsoleDeckSurface)
-                .padding(horizontal = 10.dp),
+                .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(
                 modifier = Modifier
@@ -341,10 +396,10 @@ fun ScreenWebViewOverlay(
                     .background(DeckACyan.copy(alpha = 0.16f))
                     .border(1.dp, DeckACyan.copy(alpha = 0.72f), RoundedCornerShape(8.dp))
                     .clickable(onClick = onBackToMixer)
-                    .padding(horizontal = 11.dp)
+                    .padding(horizontal = 10.dp)
                     .testTag("back_to_mixer_button"),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -357,40 +412,41 @@ fun ScreenWebViewOverlay(
                     color = DeckACyan,
                     fontFamily = DisplayFontFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 11.5.sp,
+                    fontSize = 11.sp,
                     maxLines = 1
                 )
             }
 
-            Row(
+            Column(
                 modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
+                    .weight(0.55f)
+                    .padding(horizontal = 2.dp),
+                verticalArrangement = Arrangement.Center
             ) {
                 Text(
                     text = screen.label,
                     color = TextPrimary,
                     fontFamily = DisplayFontFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
-                    maxLines = 1
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = " · ${screen.originalFileName}",
+                    text = screen.originalFileName,
                     color = TextMuted,
                     fontFamily = UiFontFamily,
-                    fontSize = 11.sp,
+                    fontSize = 9.5.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
-            // Zoom Out / Zoom % Reset / Zoom In control pill
+            // Extreme Zoom Control Strip (-500% to +1000%) — HTML Screen Viewer ONLY
             val zoomControlsEnabled = !isZoomLocked
             Row(
                 modifier = Modifier
+                    .weight(1f)
                     .height(34.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(ConsoleControlSurface)
@@ -398,25 +454,19 @@ fun ScreenWebViewOverlay(
                         width = 1.dp,
                         color = if (isZoomLocked) FilterAmber.copy(alpha = 0.65f) else ConsoleBorder,
                         shape = RoundedCornerShape(8.dp)
-                    ),
-                verticalAlignment = Alignment.CenterVertically
+                    )
+                    .padding(horizontal = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                val outEnabled = zoomControlsEnabled && canZoomOut
+                val outEnabled = zoomControlsEnabled && zoomPercent > ScreenZoomMath.MIN_PERCENT
                 Box(
                     modifier = Modifier
-                        .width(34.dp)
-                        .fillMaxHeight()
+                        .size(width = 30.dp, height = 30.dp)
+                        .clip(RoundedCornerShape(6.dp))
                         .alpha(if (outEnabled) 1f else 0.35f)
                         .clickable(enabled = outEnabled) {
-                            val wv = webViewRef ?: return@clickable
-                            if (!wv.zoomOut()) {
-                                val base = baseScale ?: 1f
-                                @Suppress("DEPRECATION")
-                                if (wv.scale / base > 0.55f) {
-                                    wv.zoomBy(0.84f)
-                                }
-                            }
-                            syncZoomMetrics(wv)
+                            commitZoomPercent(ScreenZoomMath.stepZoomPercent(zoomPercent, -1))
                         }
                         .testTag("screen_zoom_out_button"),
                     contentAlignment = Alignment.Center
@@ -425,64 +475,34 @@ fun ScreenWebViewOverlay(
                         imageVector = Icons.Filled.ZoomOut,
                         contentDescription = stringResource(R.string.zoom_out_desc),
                         tint = TextPrimary,
-                        modifier = Modifier.size(17.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                 }
 
-                Spacer(
+                androidx.compose.material3.Slider(
+                    value = ScreenZoomMath.zoomPercentToSlider(zoomPercent),
+                    onValueChange = { sliderVal ->
+                        commitZoomPercent(ScreenZoomMath.sliderToZoomPercent(sliderVal))
+                    },
+                    enabled = zoomControlsEnabled,
+                    colors = androidx.compose.material3.SliderDefaults.colors(
+                        thumbColor = if (isZoomLocked) FilterAmber else DeckACyan,
+                        activeTrackColor = if (isZoomLocked) FilterAmber.copy(alpha = 0.6f) else DeckACyan,
+                        inactiveTrackColor = ConsoleBackgroundDeep
+                    ),
                     modifier = Modifier
-                        .width(1.dp)
-                        .fillMaxHeight()
-                        .background(ConsoleBorder)
+                        .weight(1f)
+                        .testTag("screen_zoom_slider")
                 )
 
+                val inEnabled = zoomControlsEnabled && zoomPercent < ScreenZoomMath.MAX_PERCENT
                 Box(
                     modifier = Modifier
-                        .fillMaxHeight()
-                        .clickable(enabled = zoomControlsEnabled) {
-                            val wv = webViewRef ?: return@clickable
-                            val base = baseScale ?: return@clickable
-                            @Suppress("DEPRECATION")
-                            val curr = wv.scale.takeIf { it > 0f } ?: return@clickable
-                            val factor = (base / curr).coerceIn(0.25f, 4f)
-                            if (abs(factor - 1f) > 0.01f) {
-                                wv.zoomBy(factor)
-                            }
-                            wv.postDelayed({ syncZoomMetrics(wv) }, 40L)
-                        }
-                        .padding(horizontal = 8.dp)
-                        .testTag("screen_zoom_reset_button"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "$zoomPercent%",
-                        color = if (isZoomLocked) FilterAmber else TextPrimary,
-                        fontFamily = MonoFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 10.5.sp,
-                        maxLines = 1
-                    )
-                }
-
-                Spacer(
-                    modifier = Modifier
-                        .width(1.dp)
-                        .fillMaxHeight()
-                        .background(ConsoleBorder)
-                )
-
-                val inEnabled = zoomControlsEnabled && canZoomIn
-                Box(
-                    modifier = Modifier
-                        .width(34.dp)
-                        .fillMaxHeight()
+                        .size(width = 30.dp, height = 30.dp)
+                        .clip(RoundedCornerShape(6.dp))
                         .alpha(if (inEnabled) 1f else 0.35f)
                         .clickable(enabled = inEnabled) {
-                            val wv = webViewRef ?: return@clickable
-                            if (!wv.zoomIn()) {
-                                wv.zoomBy(1.18f)
-                            }
-                            syncZoomMetrics(wv)
+                            commitZoomPercent(ScreenZoomMath.stepZoomPercent(zoomPercent, 1))
                         }
                         .testTag("screen_zoom_in_button"),
                     contentAlignment = Alignment.Center
@@ -491,7 +511,40 @@ fun ScreenWebViewOverlay(
                         imageVector = Icons.Filled.ZoomIn,
                         contentDescription = stringResource(R.string.zoom_in_desc),
                         tint = TextPrimary,
-                        modifier = Modifier.size(17.dp)
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+
+                Spacer(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(20.dp)
+                        .background(ConsoleBorder)
+                )
+
+                // Readout + Reset 100% chip
+                Box(
+                    modifier = Modifier
+                        .height(28.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(
+                            if (zoomPercent == ScreenZoomMath.DEFAULT_PERCENT) ConsoleBackgroundDeep
+                            else DeckACyan.copy(alpha = 0.16f)
+                        )
+                        .clickable(enabled = zoomControlsEnabled) {
+                            commitZoomPercent(ScreenZoomMath.DEFAULT_PERCENT)
+                        }
+                        .padding(horizontal = 7.dp)
+                        .testTag("screen_zoom_reset_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = ScreenZoomMath.formatZoomPercent(zoomPercent),
+                        color = if (isZoomLocked) FilterAmber else TextPrimary,
+                        fontFamily = MonoFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp,
+                        maxLines = 1
                     )
                 }
             }
@@ -511,7 +564,7 @@ fun ScreenWebViewOverlay(
                         shape = RoundedCornerShape(8.dp)
                     )
                     .clickable(onClick = onToggleZoomLock)
-                    .padding(horizontal = 9.dp)
+                    .padding(horizontal = 8.dp)
                     .testTag("screen_zoom_lock_button"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -522,7 +575,7 @@ fun ScreenWebViewOverlay(
                         if (isZoomLocked) R.string.zoom_unlock_desc else R.string.zoom_lock_desc
                     ),
                     tint = if (isZoomLocked) FilterAmber else TextSecondary,
-                    modifier = Modifier.size(15.dp)
+                    modifier = Modifier.size(14.dp)
                 )
                 Text(
                     text = stringResource(
@@ -531,7 +584,7 @@ fun ScreenWebViewOverlay(
                     color = if (isZoomLocked) FilterAmber else TextSecondary,
                     fontFamily = DisplayFontFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 10.5.sp,
+                    fontSize = 10.sp,
                     maxLines = 1
                 )
             }
@@ -543,11 +596,7 @@ fun ScreenWebViewOverlay(
                     .clip(RoundedCornerShape(8.dp))
                     .background(ConsoleControlSurface)
                     .border(1.dp, ConsoleBorder, RoundedCornerShape(8.dp))
-                    .clickable {
-                        baseScale = null
-                        hasAppliedSavedZoom = false
-                        reloadNonce++
-                    }
+                    .clickable { reloadNonce++ }
                     .testTag("reload_screen_button"),
                 contentAlignment = Alignment.Center
             ) {
@@ -555,7 +604,7 @@ fun ScreenWebViewOverlay(
                     imageVector = Icons.Filled.Refresh,
                     contentDescription = stringResource(R.string.reload_screen_desc),
                     tint = TextPrimary,
-                    modifier = Modifier.size(17.dp)
+                    modifier = Modifier.size(16.dp)
                 )
             }
         }
@@ -577,6 +626,7 @@ fun ScreenWebViewOverlay(
                             ViewGroup.LayoutParams.MATCH_PARENT
                         )
                         setBackgroundColor(android.graphics.Color.parseColor("#0D1017"))
+                        setInitialScale(ScreenZoomMath.zoomPercentToInitialScale(latestZoomPercent))
                         @Suppress("DEPRECATION")
                         settings.apply {
                             javaScriptEnabled = true
@@ -589,7 +639,7 @@ fun ScreenWebViewOverlay(
                             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                             useWideViewPort = true
                             loadWithOverviewMode = true
-                            setSupportZoom(true)
+                            setSupportZoom(!latestIsZoomLocked)
                             builtInZoomControls = true
                             displayZoomControls = false
                         }
@@ -606,71 +656,7 @@ fun ScreenWebViewOverlay(
                                 super.onPageFinished(view, url)
                                 val wv = view ?: return
                                 wv.evaluateJavascript(JS_ALLOW_VIEWPORT_ZOOM, null)
-                                if (latestIsZoomLocked) {
-                                    wv.evaluateJavascript(JS_LOCK_TOUCH_ZOOM, null)
-                                } else {
-                                    wv.evaluateJavascript(JS_UNLOCK_TOUCH_ZOOM, null)
-                                }
-                                wv.post {
-                                    @Suppress("DEPRECATION")
-                                    val initial = wv.scale.takeIf { it > 0f } ?: 1f
-                                    if (baseScale == null) {
-                                        baseScale = initial
-                                    }
-                                    val base = baseScale ?: initial
-                                    val targetRatio = latestSavedZoomRatio.coerceIn(0.5f, 3.0f)
-                                    if (!hasAppliedSavedZoom && abs(targetRatio - 1f) > 0.02f) {
-                                        hasAppliedSavedZoom = true
-                                        @Suppress("DEPRECATION")
-                                        val desiredScale = base * targetRatio
-                                        val factor = (desiredScale / initial).coerceIn(0.25f, 4f)
-                                        wv.zoomBy(factor)
-                                        currentScale = desiredScale
-                                        if (latestIsZoomLocked) {
-                                            lockedTargetScale = desiredScale
-                                        }
-                                        zoomPercent = (targetRatio * 100f).roundToInt()
-                                    } else {
-                                        currentScale = initial
-                                        if (latestIsZoomLocked) {
-                                            lockedTargetScale = initial
-                                        }
-                                        zoomPercent = ((initial / base).coerceIn(0.5f, 3.0f) * 100f).roundToInt()
-                                    }
-                                    canZoomIn = wv.canZoomIn()
-                                    canZoomOut = wv.canZoomOut()
-                                }
-                            }
-
-                            override fun onScaleChanged(view: WebView?, oldScale: Float, newScale: Float) {
-                                super.onScaleChanged(view, oldScale, newScale)
-                                if (newScale <= 0f) return
-                                val base = baseScale ?: oldScale.takeIf { it > 0f } ?: newScale
-                                if (baseScale == null && base > 0f) {
-                                    baseScale = base
-                                }
-
-                                if (latestIsZoomLocked) {
-                                    val target = lockedTargetScale ?: (base * latestSavedZoomRatio.coerceIn(0.5f, 3.0f))
-                                    if (!isRestoringLockedScale && abs(newScale - target) > 0.015f) {
-                                        isRestoringLockedScale = true
-                                        val correction = (target / newScale).coerceIn(0.25f, 4f)
-                                        view?.post {
-                                            view.zoomBy(correction)
-                                            isRestoringLockedScale = false
-                                        }
-                                    }
-                                    return
-                                }
-
-                                currentScale = newScale
-                                val ratio = (newScale / base).coerceIn(0.5f, 3.0f)
-                                zoomPercent = (ratio * 100f).roundToInt()
-                                latestOnZoomRatioChanged(ratio)
-                                view?.let {
-                                    canZoomIn = it.canZoomIn() || ratio < 2.95f
-                                    canZoomOut = it.canZoomOut() || ratio > 0.55f
-                                }
+                                applyZoomToWebView(wv, latestZoomPercent, latestIsZoomLocked)
                             }
                         }
                         webChromeClient = object : WebChromeClient() {
@@ -703,10 +689,7 @@ fun ScreenWebViewOverlay(
                     val loadKey = "${screen.id}#$reloadNonce"
                     if (lastLoadedKey != loadKey) {
                         lastLoadedKey = loadKey
-                        baseScale = null
-                        currentScale = null
-                        lockedTargetScale = null
-                        hasAppliedSavedZoom = false
+                        webView.setInitialScale(ScreenZoomMath.zoomPercentToInitialScale(latestZoomPercent))
                         webView.loadDataWithBaseURL(
                             SANDBOX_BASE_URL,
                             htmlContent,
@@ -721,18 +704,57 @@ fun ScreenWebViewOverlay(
     }
 }
 
+private fun buildApplyZoomJs(scale: Float, reset: Boolean, locked: Boolean): String {
+    val scaleFormatted = String.format(java.util.Locale.US, "%.4f", scale)
+    val overflowLine = if (reset) {
+        """
+        if (html.dataset.sbOrigOverflow !== undefined) { html.style.overflow = html.dataset.sbOrigOverflow; }
+        if (body.dataset.sbOrigOverflow !== undefined) { body.style.overflow = body.dataset.sbOrigOverflow; }
+        body.style.zoom = '1';
+        """
+    } else {
+        """
+        if (html.dataset.sbOrigOverflow === undefined) { html.dataset.sbOrigOverflow = html.style.overflow || ''; }
+        if (body.dataset.sbOrigOverflow === undefined) { body.dataset.sbOrigOverflow = body.style.overflow || ''; }
+        html.style.overflow = 'auto';
+        body.style.overflow = 'auto';
+        body.style.zoom = '$scaleFormatted';
+        """
+    }
+    val touchLine = if (locked) {
+        """
+        if (html.dataset.sbOrigTouchAction === undefined) { html.dataset.sbOrigTouchAction = html.style.touchAction || ''; }
+        html.style.touchAction = 'pan-x pan-y';
+        """
+    } else {
+        """
+        if (html.dataset.sbOrigTouchAction !== undefined) { html.style.touchAction = html.dataset.sbOrigTouchAction; }
+        """
+    }
+    return """
+    (function() {
+      var html = document.documentElement;
+      var body = document.body;
+      if (!html || !body) return;
+      $overflowLine
+      $touchLine
+    })();
+    """.trimIndent()
+}
+
 private const val JS_ALLOW_VIEWPORT_ZOOM = """
 (function() {
   var meta = document.querySelector('meta[name="viewport"]');
   if (meta) {
     var content = meta.getAttribute('content') || '';
-    if (/user-scalable\s*=\s*(no|0)|maximum-scale\s*=\s*1(\.0+)?\b/i.test(content)) {
-      var updated = content
-        .replace(/user-scalable\s*=\s*[^,]+/ig, 'user-scalable=yes')
-        .replace(/maximum-scale\s*=\s*[^,]+/ig, 'maximum-scale=5.0');
-      if (!/user-scalable/i.test(updated)) updated += ', user-scalable=yes';
-      meta.setAttribute('content', updated);
-    }
+    var updated = content
+      .replace(/user-scalable\s*=\s*[^,]+/ig, 'user-scalable=yes')
+      .replace(/minimum-scale\s*=\s*[^,]+/ig, 'minimum-scale=0.05')
+      .replace(/maximum-scale\s*=\s*[^,]+/ig, 'maximum-scale=10.0');
+    if (!/user-scalable/i.test(updated)) updated += ', user-scalable=yes';
+    if (!/minimum-scale/i.test(updated)) updated += ', minimum-scale=0.05';
+    if (!/maximum-scale/i.test(updated)) updated += ', maximum-scale=10.0';
+    meta.setAttribute('content', updated);
   }
 })();
 """

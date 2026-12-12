@@ -1,5 +1,6 @@
 package com.example.model
 
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.sin
 import kotlin.random.Random
@@ -7,6 +8,11 @@ import kotlin.random.Random
 enum class DeckId {
     A,
     B
+}
+
+enum class MusicSourceTab {
+    PHONE_MUSIC,
+    ONLINE_CATALOG
 }
 
 enum class FxType(val displayName: String, val shortLabel: String) {
@@ -23,8 +29,46 @@ data class LocalAudioTrack(
     val uriString: String,
     val durationMs: Long,
     val estimatedBpm: Float = 128f,
-    val waveform: List<Float> = emptyList()
+    val waveform: List<Float> = emptyList(),
+    val isRemote: Boolean = false,
+    val isDownloadedOffline: Boolean = false,
+    val remoteCatalogId: Long? = null,
+    val album: String = "",
+    val fileFormat: String = "",
+    val fileSizeBytes: Long = 0L
+) {
+    val stableKey: String
+        get() = if (remoteCatalogId != null) "remote:$remoteCatalogId" else "local:$uriString"
+}
+
+data class RemoteCatalogTrack(
+    val id: Long,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val filename: String,
+    val fileSize: Long,
+    val fileFormat: String,
+    val downloadUrl: String,
+    val streamUrl: String,
+    val releaseTag: String
 )
+
+sealed interface TrackDownloadStatus {
+    data object NotDownloaded : TrackDownloadStatus
+    data class Downloading(
+        val progress: Float,
+        val bytesRead: Long,
+        val totalBytes: Long
+    ) : TrackDownloadStatus
+
+    data class Downloaded(
+        val localFilePath: String,
+        val fileSizeBytes: Long
+    ) : TrackDownloadStatus
+
+    data class Failed(val message: String) : TrackDownloadStatus
+}
 
 data class SavedScreenItem(
     val id: String,
@@ -60,6 +104,7 @@ data class DeckUiState(
     val deckId: DeckId,
     val track: LocalAudioTrack? = null,
     val trackIndex: Int = -1,
+    val sourceTab: MusicSourceTab = MusicSourceTab.PHONE_MUSIC,
     val isPlaying: Boolean = false,
     val isScratching: Boolean = false,
     val positionMs: Long = 0L,
@@ -99,11 +144,16 @@ data class MixerUiState(
     val isFullscreen: Boolean = true,
     val localTracks: List<LocalAudioTrack> = emptyList(),
     val isScanningTracks: Boolean = false,
+    val remoteCatalogTracks: List<RemoteCatalogTrack> = emptyList(),
+    val isLoadingCatalog: Boolean = false,
+    val catalogError: String? = null,
+    val downloadStates: Map<Long, TrackDownloadStatus> = emptyMap(),
+    val selectedLibraryTab: MusicSourceTab = MusicSourceTab.PHONE_MUSIC,
     val savedScreens: List<SavedScreenItem> = emptyList(),
     val activeScreen: SavedScreenItem? = null,
     val activeScreenHtml: String? = null,
     val lockedZoomScreenIds: Set<String> = emptySet(),
-    val screenZoomScaleById: Map<String, Float> = emptyMap(),
+    val screenZoomPercentById: Map<String, Int> = emptyMap(),
     val showScreenMenu: Boolean = false,
     val showMasterSettings: Boolean = false,
     val trackPickerDeck: DeckId? = null,
@@ -129,7 +179,15 @@ fun formatTimeMs(ms: Long): String {
     val totalSeconds = (ms.coerceAtLeast(0L) / 1000L).toInt()
     val minutes = totalSeconds / 60
     val seconds = totalSeconds % 60
-    return String.format(java.util.Locale.US, "%02d:%02d", minutes, seconds)
+    return String.format(Locale.US, "%02d:%02d", minutes, seconds)
+}
+
+fun formatFileSize(bytes: Long): String {
+    if (bytes <= 0L) return ""
+    val kb = bytes / 1024.0
+    if (kb < 1024.0) return String.format(Locale.US, "%.0f KB", kb)
+    val mb = kb / 1024.0
+    return String.format(Locale.US, "%.1f MB", mb)
 }
 
 /**

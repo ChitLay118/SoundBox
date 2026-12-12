@@ -7,7 +7,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.audio.DualDeckAudioEngine
 import com.example.data.LocalMusicRepository
+import com.example.data.MusicCatalogRepository
 import com.example.data.SavedScreenRepository
+import com.example.data.TrackDownloader
 import com.example.model.DeckId
 import com.example.model.DeckUiState
 import com.example.model.FxType
@@ -17,7 +19,9 @@ import com.example.model.MASTER_EQ_PRESETS
 import com.example.model.MasterDspState
 import com.example.model.MasterEqPreset
 import com.example.model.MixerUiState
+import com.example.model.MusicSourceTab
 import com.example.model.PermissionState
+import com.example.model.RemoteCatalogTrack
 import com.example.model.SavedScreenItem
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -32,6 +36,8 @@ import kotlin.math.roundToInt
 class MixerViewModel(application: Application) : AndroidViewModel(application) {
 
     private val musicRepository = LocalMusicRepository(application.applicationContext)
+    private val catalogRepository = MusicCatalogRepository(application.applicationContext)
+    private val trackDownloader = TrackDownloader(application.applicationContext)
     private val screenRepository = SavedScreenRepository(application.applicationContext)
 
     private val _uiState = MutableStateFlow(MixerUiState())
@@ -58,6 +64,8 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
     private var lastTickRealtimeMs = SystemClock.elapsedRealtime()
     private var hasCompletedInitialScan = false
     private var statusJob: Job? = null
+    private var telemetryTickerJob: Job? = null
+    private var catalogJob: Job? = null
     private var waveformJobA: Job? = null
     private var waveformJobB: Job? = null
 
@@ -74,6 +82,21 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         viewModelScope.launch {
+            trackDownloader.downloadStates.collect { states ->
+                _uiState.update { it.copy(downloadStates = states) }
+            }
+        }
+
+        viewModelScope.launch {
+            val cachedCatalog = catalogRepository.loadCachedOnly()
+            if (cachedCatalog.isNotEmpty()) {
+                _uiState.update { it.copy(remoteCatalogTracks = cachedCatalog) }
+                trackDownloader.syncDownloadStates(cachedCatalog)
+            }
+            loadOnlineCatalog(forceRefresh = false)
+        }
+
+        viewModelScope.launch {
             musicRepository.masterDspFlow.collect { dsp ->
                 _uiState.update { it.copy(masterDsp = dsp) }
                 val snap = _uiState.value
@@ -86,9 +109,12 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun startTelemetryTicker() {
-        viewModelScope.launch {
+        telemetryTickerJob?.cancel()
+        lastTickRealtimeMs = SystemClock.elapsedRealtime()
+        telemetryTickerJob = viewModelScope.launch {
             while (isActive) {
                 delay(50L)
+                if (_uiState.value.activeScreen != null) continue
                 val now = SystemClock.elapsedRealtime()
                 val dtMs = (now - lastTickRealtimeMs).coerceIn(0L, 250L)
                 lastTickRealtimeMs = now
@@ -203,6 +229,94 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun loadOnlineCatalog(forceRefresh: Boolean = false) {
+        if (catalogJob?.isActive == true && !forceRefresh) return
+        catalogJob?.cancel()
+        catalogJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingCatalog = true, catalogError = null) }
+            catalogRepository.fetchCatalog(forceRefresh = forceRefresh)
+                .onSuccess { tracks ->
+                    _uiState.update {
+                        it.copy(
+                            remoteCatalogTracks = tracks,
+                            isLoadingCatalog = false,
+                            catalogError = null
+                        )
+                    }
+                    trackDownloader.syncDownloadStates(tracks)
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isLoadingCatalog = false,
+                            catalogError = err.localizedMessage ?: "Failed to load online catalog"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun selectLibraryTab(tab: MusicSourceTab) {
+        _uiState.update { it.copy(selectedLibraryTab = tab) }
+        if (tab == MusicSourceTab.ONLINE_CATALOG &&
+            _uiState.value.remoteCatalogTracks.isEmpty() &&
+            !_uiState.value.isLoadingCatalog
+        ) {
+            loadOnlineCatalog(forceRefresh = false)
+        }
+    }
+
+    fun loadCatalogTrackOnDeck(
+        deckId: DeckId,
+        remoteTrack: RemoteCatalogTrack,
+        autoPlay: Boolean = false,
+        showToast: Boolean = true
+    ) {
+        val playable = trackDownloader.toPlayableTrack(remoteTrack)
+        val idx = _uiState.value.remoteCatalogTracks.indexOfFirst { it.id == remoteTrack.id }
+        loadTrackOnDeck(
+            deckId = deckId,
+            track = playable,
+            autoPlay = autoPlay,
+            explicitIndex = idx,
+            showToast = showToast
+        )
+    }
+
+    fun downloadCatalogTrack(remoteTrack: RemoteCatalogTrack) {
+        if (trackDownloader.isTrackDownloaded(remoteTrack)) {
+            viewModelScope.launch {
+                trackDownloader.syncDownloadStates(_uiState.value.remoteCatalogTracks)
+            }
+            postStatus("${remoteTrack.title} already downloaded")
+            return
+        }
+        viewModelScope.launch {
+            trackDownloader.downloadTrack(remoteTrack)
+                .onSuccess { done ->
+                    postStatus("Downloaded ${remoteTrack.title}")
+                    val offlineUri = Uri.fromFile(java.io.File(done.localFilePath)).toString()
+                    listOf(DeckId.A, DeckId.B).forEach { deckId ->
+                        val deck = deckStateFor(deckId)
+                        if (deck.track?.remoteCatalogId == remoteTrack.id) {
+                            val updatedTrack = deck.track.copy(
+                                isDownloadedOffline = true,
+                                fileSizeBytes = done.fileSizeBytes,
+                                uriString = if (!deck.isPlaying) offlineUri else deck.track.uriString
+                            )
+                            updateDeck(deckId) { it.copy(track = updatedTrack) }
+                            if (!deck.isPlaying) {
+                                audioEngine.loadTrack(deckId, updatedTrack, autoPlay = false)
+                            }
+                        }
+                    }
+                }
+                .onFailure { err ->
+                    postStatus(err.localizedMessage ?: "Download failed")
+                }
+        }
+    }
+
     fun loadTrackOnDeck(
         deckId: DeckId,
         track: LocalAudioTrack,
@@ -210,14 +324,20 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
         explicitIndex: Int? = null,
         showToast: Boolean = true
     ) {
-        val list = _uiState.value.localTracks
-        val resolvedIndex = explicitIndex ?: list.indexOfFirst { it.uriString == track.uriString }
+        val stateBefore = _uiState.value
+        val sourceTab = if (track.isRemote) MusicSourceTab.ONLINE_CATALOG else MusicSourceTab.PHONE_MUSIC
+        val resolvedIndex = explicitIndex ?: if (track.isRemote) {
+            stateBefore.remoteCatalogTracks.indexOfFirst { it.id == track.remoteCatalogId }
+        } else {
+            stateBefore.localTracks.indexOfFirst { it.uriString == track.uriString }
+        }
         audioEngine.loadTrack(deckId, track, autoPlay)
 
         updateDeck(deckId) {
             it.copy(
                 track = track,
                 trackIndex = resolvedIndex,
+                sourceTab = sourceTab,
                 isPlaying = autoPlay,
                 positionMs = 0L,
                 durationMs = track.durationMs.coerceAtLeast(0L),
@@ -236,10 +356,17 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
         audioEngine.applyDeckDsp(updatedDeck, state.masterDsp)
 
         if (showToast) {
-            postStatus("Deck ${deckId.name} · ${track.title}")
+            val modeLabel = when {
+                track.isRemote && track.isDownloadedOffline -> "Offline"
+                track.isRemote -> "Stream"
+                else -> "Local"
+            }
+            postStatus("Deck ${deckId.name} · ${track.title} ($modeLabel)")
         }
 
-        extractWaveformAsync(deckId, track.uriString)
+        if (!track.uriString.startsWith("http", ignoreCase = true)) {
+            extractWaveformAsync(deckId, track.uriString)
+        }
     }
 
     private fun extractWaveformAsync(deckId: DeckId, uriString: String) {
@@ -269,23 +396,63 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Switches to the next (delta > 0) or previous (delta < 0) song from the local device library.
+     * Switches to the next (delta > 0) or previous (delta < 0) song across the deck's active
+     * music source (Phone Music or Online Catalog).
      */
     fun switchTrack(deckId: DeckId, delta: Int) {
         val state = _uiState.value
-        val library = state.localTracks
-        if (library.isEmpty()) {
-            if (!state.permissions.hasAudioPermission) {
-                _uiState.update { it.copy(trackPickerDeck = deckId) }
-                postStatus("Allow audio access or pick a song from storage")
-            } else {
-                _uiState.update { it.copy(trackPickerDeck = deckId) }
-                postStatus("No local songs found in device storage")
+        val deck = if (deckId == DeckId.A) state.deckA else state.deckB
+
+        val useOnlineCatalog = when {
+            deck.sourceTab == MusicSourceTab.ONLINE_CATALOG && state.remoteCatalogTracks.isNotEmpty() -> true
+            deck.sourceTab == MusicSourceTab.PHONE_MUSIC && state.localTracks.isNotEmpty() -> false
+            state.localTracks.isEmpty() && state.remoteCatalogTracks.isNotEmpty() -> true
+            else -> false
+        }
+
+        if (useOnlineCatalog) {
+            val catalog = state.remoteCatalogTracks
+            if (catalog.size == 1 && deck.track != null) {
+                audioEngine.seekTo(deckId, 0L)
+                updateDeck(deckId) { it.copy(positionMs = 0L) }
+                postStatus("Only 1 track in catalog · Restarted")
+                return
             }
+            val currentIdx = deck.track?.remoteCatalogId?.let { remoteId ->
+                catalog.indexOfFirst { it.id == remoteId }
+            }?.takeIf { it >= 0 } ?: deck.trackIndex
+            val targetIndex = computeWrappedTrackIndex(currentIdx, delta, catalog.size)
+            loadCatalogTrackOnDeck(
+                deckId = deckId,
+                remoteTrack = catalog[targetIndex],
+                autoPlay = deck.isPlaying,
+                showToast = true
+            )
             return
         }
 
-        val deck = if (deckId == DeckId.A) state.deckA else state.deckB
+        val library = state.localTracks
+        if (library.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    trackPickerDeck = deckId,
+                    selectedLibraryTab = if (state.remoteCatalogTracks.isNotEmpty()) {
+                        MusicSourceTab.ONLINE_CATALOG
+                    } else {
+                        MusicSourceTab.PHONE_MUSIC
+                    }
+                )
+            }
+            postStatus(
+                if (!state.permissions.hasAudioPermission) {
+                    "Allow audio access or pick from Online Catalog"
+                } else {
+                    "No local songs found · Try Online Catalog"
+                }
+            )
+            return
+        }
+
         if (library.size == 1 && deck.track != null) {
             audioEngine.seekTo(deckId, 0L)
             updateDeck(deckId) { it.copy(positionMs = 0L) }
@@ -520,15 +687,57 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openScreen(item: SavedScreenItem) {
-        _uiState.update { it.copy(showScreenMenu = false) }
+        // Immediately stop DJ Mixer playback, vinyl rotation, tickers, XY pads, and Visualizer listeners
+        telemetryTickerJob?.cancel()
+        telemetryTickerJob = null
+        waveformJobA?.cancel()
+        waveformJobB?.cancel()
+        audioEngine.suspendForHtmlScreen()
+        _uiState.update { state ->
+            val pausedA = state.deckA.copy(
+                isPlaying = false,
+                isScratching = false,
+                isLoopActive = false,
+                loopStartMs = 0L,
+                loopEndMs = 0L,
+                isShiftLocked = false,
+                xyX = 0.5f,
+                xyY = 0.5f,
+                vuLevel = 0f,
+                vuPeak = 0f
+            )
+            val pausedB = state.deckB.copy(
+                isPlaying = false,
+                isScratching = false,
+                isLoopActive = false,
+                loopStartMs = 0L,
+                loopEndMs = 0L,
+                isShiftLocked = false,
+                xyX = 0.5f,
+                xyY = 0.5f,
+                vuLevel = 0f,
+                vuPeak = 0f
+            )
+            audioEngine.applyDeckDsp(pausedA, state.masterDsp)
+            audioEngine.applyDeckDsp(pausedB, state.masterDsp)
+            state.copy(
+                showScreenMenu = false,
+                trackPickerDeck = null,
+                showMasterSettings = false,
+                deckA = pausedA,
+                deckB = pausedB
+            )
+        }
+
         viewModelScope.launch {
             val html = screenRepository.readScreenHtml(item)
             if (html == null) {
                 val refreshed = screenRepository.loadScreens()
                 _uiState.update { it.copy(savedScreens = refreshed) }
+                audioEngine.resumeFromHtmlScreen()
+                startTelemetryTicker()
                 postStatus("Could not open ${item.label} (file missing)")
             } else {
-                // Keep both audio decks playing uninterrupted while viewing the HTML screen
                 _uiState.update { it.copy(activeScreen = item, activeScreenHtml = html) }
             }
         }
@@ -536,6 +745,41 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
 
     fun closeScreen() {
         _uiState.update { it.copy(activeScreen = null, activeScreenHtml = null) }
+        audioEngine.resumeFromHtmlScreen()
+        startTelemetryTicker()
+    }
+
+    fun pauseAllForMaintenance() {
+        audioEngine.pauseAll()
+        val wasShowingScreen = _uiState.value.activeScreen != null
+        _uiState.update { state ->
+            state.copy(
+                showScreenMenu = false,
+                trackPickerDeck = null,
+                showMasterSettings = false,
+                showPermissionDialog = false,
+                activeScreen = null,
+                activeScreenHtml = null,
+                deckA = state.deckA.copy(
+                    isPlaying = false,
+                    isScratching = false,
+                    isLoopActive = false,
+                    vuLevel = 0f,
+                    vuPeak = 0f
+                ),
+                deckB = state.deckB.copy(
+                    isPlaying = false,
+                    isScratching = false,
+                    isLoopActive = false,
+                    vuLevel = 0f,
+                    vuPeak = 0f
+                )
+            )
+        }
+        if (wasShowingScreen) {
+            audioEngine.resumeFromHtmlScreen()
+            startTelemetryTicker()
+        }
     }
 
     fun toggleScreenZoomLock(screenId: String) {
@@ -554,25 +798,31 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
         postStatus(if (lockedNow) "Screen zoom locked" else "Screen zoom unlocked")
     }
 
-    fun updateScreenZoomScale(screenId: String, ratio: Float) {
-        val clamped = ratio.coerceIn(0.5f, 3.0f)
+    fun updateScreenZoomPercent(screenId: String, percent: Int) {
+        val clamped = percent.coerceIn(-500, 1000)
         _uiState.update { state ->
-            state.copy(screenZoomScaleById = state.screenZoomScaleById + (screenId to clamped))
+            state.copy(screenZoomPercentById = state.screenZoomPercentById + (screenId to clamped))
         }
     }
 
     fun deleteScreen(item: SavedScreenItem) {
         viewModelScope.launch {
             val remaining = screenRepository.deleteScreen(item.id)
+            var closedActive = false
             _uiState.update { state ->
                 val closingActive = state.activeScreen?.id == item.id
+                closedActive = closingActive
                 state.copy(
                     savedScreens = remaining,
                     activeScreen = if (closingActive) null else state.activeScreen,
                     activeScreenHtml = if (closingActive) null else state.activeScreenHtml,
                     lockedZoomScreenIds = state.lockedZoomScreenIds - item.id,
-                    screenZoomScaleById = state.screenZoomScaleById - item.id
+                    screenZoomPercentById = state.screenZoomPercentById - item.id
                 )
+            }
+            if (closedActive) {
+                audioEngine.resumeFromHtmlScreen()
+                startTelemetryTicker()
             }
             postStatus("Deleted ${item.label}")
         }
@@ -585,7 +835,17 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setTrackPickerDeck(deckId: DeckId?) {
-        _uiState.update { it.copy(trackPickerDeck = deckId) }
+        _uiState.update { state ->
+            val preferredTab = if (deckId != null) {
+                deckStateFor(deckId).sourceTab
+            } else {
+                state.selectedLibraryTab
+            }
+            state.copy(trackPickerDeck = deckId, selectedLibraryTab = preferredTab)
+        }
+        if (deckId != null && _uiState.value.remoteCatalogTracks.isEmpty() && !_uiState.value.isLoadingCatalog) {
+            loadOnlineCatalog(forceRefresh = false)
+        }
     }
 
     fun setPermissionDialogVisible(visible: Boolean) {
