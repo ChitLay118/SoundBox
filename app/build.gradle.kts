@@ -8,6 +8,34 @@ plugins {
   alias(libs.plugins.google.services)
 }
 
+val requestedTasks = gradle.startParameter.taskNames
+val isReleaseBuild = providers.gradleProperty("releaseBuild")
+  .map { it.equals("true", ignoreCase = true) }
+  .orElse(requestedTasks.any { it.contains("Release", ignoreCase = true) })
+  .get()
+val isBundleTask = providers.gradleProperty("disableAbiSplits")
+  .map { it.equals("true", ignoreCase = true) }
+  .orElse(requestedTasks.any { it.contains("bundle", ignoreCase = true) })
+  .get()
+val enableAbiSplits = providers.gradleProperty("enableAbiSplits")
+  .map { it.equals("true", ignoreCase = true) }
+  .orElse(isReleaseBuild && !isBundleTask)
+  .get()
+val appVersionName = providers.gradleProperty("appVersionName")
+  .map { it.trim().removePrefix("v").ifEmpty { "1.0" } }
+  .getOrElse("1.0")
+val appVersionCode = providers.gradleProperty("appVersionCode")
+  .map { it.trim().toIntOrNull()?.coerceAtLeast(1) ?: 1 }
+  .getOrElse(1)
+
+// Apply branded versioned output filenames for Release APKs and AABs (AGP 9+ safe),
+// while preserving the default single app-debug.apk filename for Debug and AI Studio builds.
+if (isReleaseBuild) {
+  base {
+    archivesName.set("NOVANEX-Soundbox-v$appVersionName")
+  }
+}
+
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -16,8 +44,8 @@ android {
     applicationId = "com.novanex.soundbox"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = appVersionCode
+    versionName = appVersionName
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -53,6 +81,14 @@ android {
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")
+    }
+  }
+  splits {
+    abi {
+      isEnable = enableAbiSplits
+      reset()
+      include("armeabi-v7a", "arm64-v8a")
+      isUniversalApk = true
     }
   }
   compileOptions {
