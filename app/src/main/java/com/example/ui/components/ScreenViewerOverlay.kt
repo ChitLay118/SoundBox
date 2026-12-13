@@ -30,11 +30,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ZoomIn
@@ -69,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.R
+import com.example.model.MixerSkin
 import com.example.model.SavedScreenItem
 import com.example.ui.theme.ConsoleBackground
 import com.example.ui.theme.ConsoleBackgroundDeep
@@ -92,14 +95,17 @@ import kotlin.math.roundToInt
 private const val SANDBOX_BASE_URL = "https://soundbox.local/"
 
 /**
- * Clean popup menu anchored to the center-top "Screen" button. Displays "+ Add Screen" at the
- * top followed by sequentially labeled imported HTML screens (`Screen 1`, `Screen 2`, ...).
+ * Unified popup menu anchored to the center-top "Screen" button with two sections:
+ * 1. DJ PLAYER LAYOUTS (6 Skins) — instant UI switch without interrupting audio.
+ * 2. CUSTOM HTML SCREENS — "+ Add Screen" and saved HTML files (`Screen 1`, `Screen 2`, ...).
  */
 @Composable
 fun ScreenMenuPopup(
     expanded: Boolean,
+    activeSkin: MixerSkin,
     screens: List<SavedScreenItem>,
     onDismiss: () -> Unit,
+    onSelectSkin: (MixerSkin) -> Unit,
     onAddScreen: () -> Unit,
     onSelectScreen: (SavedScreenItem) -> Unit,
     onDeleteScreen: (SavedScreenItem) -> Unit
@@ -109,62 +115,159 @@ fun ScreenMenuPopup(
         onDismissRequest = onDismiss,
         containerColor = ConsoleElevatedCard,
         modifier = Modifier
-            .widthIn(min = 232.dp, max = 286.dp)
+            .widthIn(min = 292.dp, max = 352.dp)
             .border(1.dp, ConsoleBorder, RoundedCornerShape(10.dp))
     ) {
-        // Prominent "+ Add Screen" row
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 4.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(DeckACyan.copy(alpha = 0.16f))
-                .border(1.dp, DeckACyan.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
-                .clickable(onClick = onAddScreen)
-                .padding(horizontal = 12.dp, vertical = 10.dp)
-                .testTag("add_screen_button"),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                .heightIn(max = 315.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = 2.dp)
         ) {
-            Icon(
-                imageVector = Icons.Filled.Add,
-                contentDescription = stringResource(R.string.add_screen_desc),
-                tint = DeckACyan,
-                modifier = Modifier.size(18.dp)
-            )
+            // Section 1: DJ PLAYER LAYOUTS (6 Skins)
             Text(
-                text = stringResource(R.string.add_screen_label),
+                text = stringResource(R.string.screen_section_dj_layouts),
                 color = DeckACyan,
                 fontFamily = DisplayFontFamily,
                 fontWeight = FontWeight.Bold,
-                fontSize = 13.sp
+                fontSize = 10.sp,
+                letterSpacing = 0.8.sp,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
             )
-        }
 
-        HorizontalDivider(
-            color = ConsoleBorder,
-            modifier = Modifier.padding(vertical = 4.dp)
-        )
+            MixerSkin.entries.forEach { skin ->
+                val isSelected = skin == activeSkin
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(
+                            if (isSelected) DeckACyan.copy(alpha = 0.16f)
+                            else ConsoleDeckSurface.copy(alpha = 0.45f)
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = if (isSelected) DeckACyan.copy(alpha = 0.78f) else ConsoleBorder.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(8.dp)
+                        )
+                        .clickable { onSelectSkin(skin) }
+                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                        .testTag("skin_option_${skin.testTagSuffix}"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clip(CircleShape)
+                            .background(if (isSelected) DeckACyan else ConsoleControlSurface)
+                            .border(
+                                width = 1.dp,
+                                color = if (isSelected) DeckACyan else ConsoleBorder,
+                                shape = CircleShape
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Filled.Check,
+                                contentDescription = null,
+                                tint = ConsoleBackgroundDeep,
+                                modifier = Modifier.size(12.dp)
+                            )
+                        } else {
+                            Text(
+                                text = "${skin.number}",
+                                color = TextSecondary,
+                                fontFamily = MonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 9.5.sp
+                            )
+                        }
+                    }
 
-        if (screens.isEmpty()) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = skin.title,
+                            color = if (isSelected) DeckACyan else TextPrimary,
+                            fontFamily = UiFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = skin.subtitle,
+                            color = TextMuted,
+                            fontFamily = UiFontFamily,
+                            fontSize = 9.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(
+                color = ConsoleBorder,
+                modifier = Modifier.padding(vertical = 6.dp)
+            )
+
+            // Section 2: CUSTOM HTML SCREENS
             Text(
-                text = stringResource(R.string.screen_menu_empty),
-                color = TextMuted,
-                fontFamily = UiFontFamily,
-                fontSize = 11.5.sp,
-                lineHeight = 16.sp,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                text = stringResource(R.string.screen_section_html_screens),
+                color = TextSecondary,
+                fontFamily = DisplayFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 10.sp,
+                letterSpacing = 0.8.sp,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
             )
-        } else {
-            Column(
+
+            // Prominent "+ Add Screen" row
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 220.dp)
-                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(DeckACyan.copy(alpha = 0.16f))
+                    .border(1.dp, DeckACyan.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                    .clickable(onClick = onAddScreen)
+                    .padding(horizontal = 12.dp, vertical = 9.dp)
+                    .testTag("add_screen_button"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                Icon(
+                    imageVector = Icons.Filled.Add,
+                    contentDescription = stringResource(R.string.add_screen_desc),
+                    tint = DeckACyan,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = stringResource(R.string.add_screen_label),
+                    color = DeckACyan,
+                    fontFamily = DisplayFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.5.sp
+                )
+            }
+
+            if (screens.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.screen_menu_empty),
+                    color = TextMuted,
+                    fontFamily = UiFontFamily,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                )
+            } else {
                 screens.forEach { item ->
                     Row(
                         modifier = Modifier
@@ -187,7 +290,7 @@ fun ScreenMenuPopup(
                                 color = TextPrimary,
                                 fontFamily = UiFontFamily,
                                 fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.sp,
+                                fontSize = 12.5.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -203,7 +306,7 @@ fun ScreenMenuPopup(
                         IconButton(
                             onClick = { onDeleteScreen(item) },
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(34.dp)
                                 .testTag("delete_screen_${item.screenNumber}")
                         ) {
                             Icon(

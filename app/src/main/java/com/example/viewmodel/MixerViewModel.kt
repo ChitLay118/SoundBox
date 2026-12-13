@@ -18,8 +18,10 @@ import com.example.model.LocalAudioTrack
 import com.example.model.MASTER_EQ_PRESETS
 import com.example.model.MasterDspState
 import com.example.model.MasterEqPreset
+import com.example.model.MixerSkin
 import com.example.model.MixerUiState
 import com.example.model.MusicSourceTab
+import com.example.model.PadAction
 import com.example.model.PermissionState
 import com.example.model.RemoteCatalogTrack
 import com.example.model.SavedScreenItem
@@ -70,11 +72,7 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
     private var waveformJobB: Job? = null
 
     init {
-        audioEngine.applyMixGains(
-            volumeA = _uiState.value.deckA.volume,
-            volumeB = _uiState.value.deckB.volume,
-            crossfader = _uiState.value.crossfader
-        )
+        applyCurrentMixGains()
 
         viewModelScope.launch {
             val screens = screenRepository.loadScreens()
@@ -352,7 +350,7 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
         val state = _uiState.value
         val updatedDeck = if (deckId == DeckId.A) state.deckA else state.deckB
         applyTempoForDeck(updatedDeck, state.masterBpm, state.keyLockEnabled)
-        audioEngine.applyMixGains(state.deckA.volume, state.deckB.volume, state.crossfader)
+        applyCurrentMixGains()
         audioEngine.applyDeckDsp(updatedDeck, state.masterDsp)
 
         if (showToast) {
@@ -541,22 +539,151 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
         updateDeck(deckId) { it.copy(isScratching = false) }
     }
 
+    fun setDeckGain(deckId: DeckId, value: Float) {
+        updateDeck(deckId) { it.copy(gain = value.coerceIn(0f, 1f)) }
+        applyCurrentMixGains()
+    }
+
     fun setDeckEqHigh(deckId: DeckId, value: Float) = updateDeckDsp(deckId) { it.copy(eqHigh = value.coerceIn(0f, 1f)) }
+    fun setDeckEqMidHigh(deckId: DeckId, value: Float) = updateDeckDsp(deckId) { it.copy(eqMidHigh = value.coerceIn(0f, 1f)) }
     fun setDeckEqMid(deckId: DeckId, value: Float) = updateDeckDsp(deckId) { it.copy(eqMid = value.coerceIn(0f, 1f)) }
     fun setDeckEqLow(deckId: DeckId, value: Float) = updateDeckDsp(deckId) { it.copy(eqLow = value.coerceIn(0f, 1f)) }
+    fun setDeckEqSubBass(deckId: DeckId, value: Float) = updateDeckDsp(deckId) { it.copy(eqSubBass = value.coerceIn(0f, 1f)) }
     fun setDeckFilter(deckId: DeckId, value: Float) = updateDeckDsp(deckId) { it.copy(filter = value.coerceIn(0f, 1f)) }
+
+    fun setDeckFxDepth(deckId: DeckId, value: Float) = updateDeckDsp(deckId) { it.copy(fxDepth = value.coerceIn(0f, 1f)) }
+    fun setDeckFxRate(deckId: DeckId, value: Float) = updateDeckDsp(deckId) { it.copy(fxRate = value.coerceIn(0f, 1f)) }
+    fun setDeckFxBeat(deckId: DeckId, value: Float) = updateDeck(deckId) { it.copy(fxBeat = value.coerceIn(0f, 1f)) }
+    fun setDeckFxWetDry(deckId: DeckId, value: Float) = updateDeckDsp(deckId) { it.copy(fxWetDry = value.coerceIn(0f, 1f)) }
 
     fun setDeckVolume(deckId: DeckId, value: Float) {
         updateDeck(deckId) { it.copy(volume = value.coerceIn(0f, 1f)) }
-        val s = _uiState.value
-        audioEngine.applyMixGains(s.deckA.volume, s.deckB.volume, s.crossfader)
+        applyCurrentMixGains()
+    }
+
+    fun setMasterVolume(value: Float) {
+        _uiState.update { it.copy(masterVolume = value.coerceIn(0f, 1f)) }
+        applyCurrentMixGains()
+    }
+
+    fun setCueMix(value: Float) {
+        _uiState.update { it.copy(cueMix = value.coerceIn(0f, 1f)) }
     }
 
     fun setCrossfader(value: Float) {
         val clamped = value.coerceIn(-1f, 1f)
         _uiState.update { it.copy(crossfader = clamped) }
-        val s = _uiState.value
-        audioEngine.applyMixGains(s.deckA.volume, s.deckB.volume, clamped)
+        applyCurrentMixGains()
+    }
+
+    fun setDeckPitchPercent(deckId: DeckId, percent: Float) {
+        val clamped = percent.coerceIn(-0.16f, 0.16f)
+        updateDeck(deckId) { it.copy(pitchPercent = clamped) }
+        val state = _uiState.value
+        applyTempoForDeck(deckStateFor(deckId), state.masterBpm, state.keyLockEnabled)
+    }
+
+    fun stepDeckPitchPercent(deckId: DeckId, delta: Float) {
+        val current = deckStateFor(deckId).pitchPercent
+        setDeckPitchPercent(deckId, current + delta)
+    }
+
+    fun triggerCue(deckId: DeckId) {
+        val deck = deckStateFor(deckId)
+        if (deck.track == null) {
+            setTrackPickerDeck(deckId)
+            return
+        }
+        if (deck.isPlaying) {
+            audioEngine.togglePlayPause(deckId)
+            val cuePos = deck.cuePointMs.coerceIn(0L, deck.durationMs.coerceAtLeast(0L))
+            audioEngine.seekTo(deckId, cuePos)
+            updateDeck(deckId) { it.copy(isPlaying = false, positionMs = cuePos) }
+        } else {
+            val target = if (kotlin.math.abs(deck.positionMs - deck.cuePointMs) > 350L && deck.positionMs > 0L) {
+                deck.positionMs
+            } else {
+                deck.cuePointMs
+            }
+            val clamped = target.coerceIn(0L, deck.durationMs.coerceAtLeast(0L))
+            audioEngine.seekTo(deckId, clamped)
+            updateDeck(deckId) { it.copy(cuePointMs = clamped, positionMs = clamped) }
+            postStatus("Deck ${deckId.name} · Cue ${com.example.model.formatTimeMs(clamped)}")
+        }
+    }
+
+    fun triggerPerformancePad(deckId: DeckId, action: PadAction, padIndex: Int) {
+        val deck = deckStateFor(deckId)
+        updateDeck(deckId) { it.copy(activePadIndex = padIndex) }
+        when (action) {
+            PadAction.HOT_CUE -> {
+                if (deck.track == null) {
+                    setTrackPickerDeck(deckId)
+                    return
+                }
+                if (deck.isPlaying) {
+                    val cuePos = deck.cuePointMs.coerceIn(0L, deck.durationMs.coerceAtLeast(0L))
+                    audioEngine.seekTo(deckId, cuePos)
+                    updateDeck(deckId) { it.copy(positionMs = cuePos) }
+                } else {
+                    val cuePos = deck.positionMs.coerceIn(0L, deck.durationMs.coerceAtLeast(0L))
+                    updateDeck(deckId) { it.copy(cuePointMs = cuePos) }
+                    postStatus("Deck ${deckId.name} Hot Cue · ${com.example.model.formatTimeMs(cuePos)}")
+                }
+            }
+            PadAction.LOOP, PadAction.AUTO_LOOP -> toggleLoop(deckId)
+            PadAction.ROLL -> {
+                if (deck.track == null || deck.durationMs <= 0L) return
+                val lenMs = beatWindowMs(1, effectiveBpmFor(deck))
+                val start = deck.positionMs.coerceIn(0L, (deck.durationMs - 180L).coerceAtLeast(0L))
+                val end = (start + lenMs).coerceAtMost(deck.durationMs)
+                updateDeck(deckId) {
+                    if (it.isLoopActive) it.copy(isLoopActive = false, loopStartMs = 0L, loopEndMs = 0L)
+                    else it.copy(isLoopActive = true, loopBeats = 1, loopStartMs = start, loopEndMs = end)
+                }
+            }
+            PadAction.SAMPLER -> {
+                if (deck.track != null && deck.durationMs > 0L) {
+                    val stepBack = (deck.positionMs - beatWindowMs(1, effectiveBpmFor(deck))).coerceAtLeast(0L)
+                    audioEngine.seekTo(deckId, stepBack)
+                    updateDeck(deckId) { it.copy(positionMs = stepBack) }
+                }
+                postStatus("Deck ${deckId.name} · Sampler Drop")
+            }
+            PadAction.SLICER -> {
+                if (deck.track == null || deck.durationMs <= 0L) return
+                val next = (deck.positionMs + beatWindowMs(1, effectiveBpmFor(deck))).coerceAtMost(deck.durationMs)
+                audioEngine.seekTo(deckId, next)
+                updateDeck(deckId) { it.copy(positionMs = next) }
+            }
+            PadAction.BEAT_JUMP -> {
+                if (deck.track == null || deck.durationMs <= 0L) return
+                val next = (deck.positionMs + beatWindowMs(4, effectiveBpmFor(deck))).coerceAtMost(deck.durationMs)
+                audioEngine.seekTo(deckId, next)
+                updateDeck(deckId) { it.copy(positionMs = next) }
+            }
+            PadAction.FX_1 -> engagePadFx(deckId, FxType.LOW_PASS)
+            PadAction.FX_2 -> engagePadFx(deckId, FxType.ECHO)
+            PadAction.FX_3 -> engagePadFx(deckId, FxType.FLANGER)
+            PadAction.FX_4 -> engagePadFx(deckId, FxType.REVERB)
+            PadAction.FX_SELECT -> {
+                val entries = FxType.entries
+                val next = entries[(entries.indexOf(deck.selectedFx) + 1) % entries.size]
+                selectDeckFx(deckId, next)
+            }
+            PadAction.KEY_SHIFT -> toggleKeyLock()
+        }
+    }
+
+    private fun engagePadFx(deckId: DeckId, fxType: FxType) {
+        val current = deckStateFor(deckId)
+        val sameFxActive = current.selectedFx == fxType && current.fxWetDry > 0.05f
+        updateDeckDsp(deckId) {
+            it.copy(
+                selectedFx = fxType,
+                fxWetDry = if (sameFxActive) 0f else 0.58f
+            )
+        }
     }
 
     fun onXyPadMove(deckId: DeckId, x: Float, y: Float) {
@@ -658,10 +785,17 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
 
     fun effectiveBpmFor(deck: DeckUiState): Float {
         val base = deck.track?.estimatedBpm?.coerceIn(60f, 200f) ?: 128f
-        return if (deck.isSynced) _uiState.value.masterBpm else base
+        val synced = if (deck.isSynced) _uiState.value.masterBpm else base
+        return (synced * (1.0f + deck.pitchPercent.coerceIn(-0.16f, 0.16f))).coerceIn(50f, 232f)
     }
 
-    // --- Saved HTML Screens Drawer & Viewer ---
+    // --- Switchable DJ Mixer Skins & Saved HTML Screens Drawer ---
+
+    fun selectMixerSkin(skin: MixerSkin) {
+        // Seamless UI-only swap: NEVER interrupts DualDeckAudioEngine playback or DSP state
+        _uiState.update { it.copy(activeSkin = skin, showScreenMenu = false) }
+        postStatus(skin.title)
+    }
 
     fun setScreenMenuVisible(visible: Boolean) {
         _uiState.update { it.copy(showScreenMenu = visible) }
@@ -907,8 +1041,22 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun applyTempoForDeck(deck: DeckUiState, masterBpm: Float, keyLock: Boolean) {
         val base = deck.track?.estimatedBpm?.coerceIn(60f, 200f) ?: 128f
-        val ratio = if (deck.isSynced) (masterBpm / base).coerceIn(0.5f, 2.0f) else 1.0f
+        val syncRatio = if (deck.isSynced) (masterBpm / base) else 1.0f
+        val pitchRatio = 1.0f + deck.pitchPercent.coerceIn(-0.16f, 0.16f)
+        val ratio = (syncRatio * pitchRatio).coerceIn(0.5f, 2.0f)
         audioEngine.applyPlaybackParameters(deck.deckId, ratio, keyLock)
+    }
+
+    private fun applyCurrentMixGains() {
+        val s = _uiState.value
+        audioEngine.applyMixGains(
+            volumeA = s.deckA.volume,
+            volumeB = s.deckB.volume,
+            crossfader = s.crossfader,
+            gainA = s.deckA.gain,
+            gainB = s.deckB.gain,
+            masterVolume = s.masterVolume
+        )
     }
 
     private fun deckStateFor(deckId: DeckId): DeckUiState =

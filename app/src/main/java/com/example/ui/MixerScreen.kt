@@ -47,8 +47,10 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.RemoteAppStatus
 import com.example.model.DeckId
+import com.example.model.MixerSkin
 import com.example.model.MixerUiState
 import com.example.model.MusicSourceTab
+import com.example.ui.components.AnimatedNovanexRgbBadge
 import com.example.ui.components.CenterMixerConsole
 import com.example.ui.components.DeckPanel
 import com.example.ui.components.ScreenMenuPopup
@@ -59,6 +61,11 @@ import com.example.ui.modals.MaintenanceLockOverlay
 import com.example.ui.modals.MasterSettingsDialog
 import com.example.ui.modals.PermissionsRationaleDialog
 import com.example.ui.modals.UpdateAvailableDialog
+import com.example.ui.skins.CyberWaveMixerUi
+import com.example.ui.skins.FullFaderMixerUi
+import com.example.ui.skins.HybridArcMixerUi
+import com.example.ui.skins.NeonJogMixerUi
+import com.example.ui.skins.StudioRackMixerUi
 import com.example.ui.theme.ConsoleBackground
 import com.example.ui.theme.ConsoleBackgroundDeep
 import com.example.ui.theme.ConsoleBorder
@@ -112,8 +119,9 @@ fun MixerScreen(
             .then(insetModifier)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Minimal Top Bar: Title + Contact & Update icons (left), Screen menu button (center), Master EQ + Fullscreen (right)
+            // Minimal Top Bar: Title + Contact & Update (left), Screen switcher (center), Animated RGB NOVANEX + Master EQ & Fullscreen (right)
             MinimalTopBar(
+                activeSkin = uiState.activeSkin,
                 savedScreenCount = uiState.savedScreens.size,
                 screenMenuExpanded = uiState.showScreenMenu,
                 isFullscreen = uiState.isFullscreen,
@@ -125,8 +133,10 @@ fun MixerScreen(
                 screenMenuContent = {
                     ScreenMenuPopup(
                         expanded = uiState.showScreenMenu,
+                        activeSkin = uiState.activeSkin,
                         screens = uiState.savedScreens,
                         onDismiss = { viewModel.setScreenMenuVisible(false) },
+                        onSelectSkin = { skin -> viewModel.selectMixerSkin(skin) },
                         onAddScreen = {
                             viewModel.setScreenMenuVisible(false)
                             onPickHtmlScreen()
@@ -139,83 +149,122 @@ fun MixerScreen(
                 onToggleFullscreen = { viewModel.toggleFullscreen() }
             )
 
-            // 3-Column Horizontal Dual-Deck DJ Mixer Console
-            Row(
+            // Instantaneously switch between all 6 DJ Mixer skins while sharing the live audio engine
+            Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                DeckPanel(
-                    deck = uiState.deckA,
-                    libraryCount = if (uiState.deckA.sourceTab == MusicSourceTab.ONLINE_CATALOG &&
-                        uiState.remoteCatalogTracks.isNotEmpty()
-                    ) uiState.remoteCatalogTracks.size else uiState.localTracks.size,
-                    effectiveBpm = viewModel.effectiveBpmFor(uiState.deckA),
-                    onOpenTrackPicker = { viewModel.setTrackPickerDeck(DeckId.A) },
-                    onSwipeTrack = { delta -> viewModel.switchTrack(DeckId.A, delta) },
-                    onSeekFraction = { viewModel.seekDeckFraction(DeckId.A, it) },
-                    onScratchStart = { viewModel.onScratchStart(DeckId.A) },
-                    onScratchDelta = { viewModel.onScratchDelta(DeckId.A, it) },
-                    onScratchEnd = { viewModel.onScratchEnd(DeckId.A) },
-                    onXyMove = { x, y -> viewModel.onXyPadMove(DeckId.A, x, y) },
-                    onXyRelease = { viewModel.onXyPadRelease(DeckId.A) },
-                    onToggleShiftLock = { viewModel.toggleShiftLock(DeckId.A) },
-                    onSelectFx = { viewModel.selectDeckFx(DeckId.A, it) },
-                    onStepLoopBeats = { viewModel.stepLoopBeats(DeckId.A, it) },
-                    onToggleLoop = { viewModel.toggleLoop(DeckId.A) },
-                    onTogglePlayPause = { viewModel.togglePlayPause(DeckId.A) },
-                    modifier = Modifier.weight(0.365f)
-                )
+                when (uiState.activeSkin) {
+                    MixerSkin.CLASSIC_VINYL -> {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            DeckPanel(
+                                deck = uiState.deckA,
+                                libraryCount = if (uiState.deckA.sourceTab == MusicSourceTab.ONLINE_CATALOG &&
+                                    uiState.remoteCatalogTracks.isNotEmpty()
+                                ) uiState.remoteCatalogTracks.size else uiState.localTracks.size,
+                                effectiveBpm = viewModel.effectiveBpmFor(uiState.deckA),
+                                onOpenTrackPicker = { viewModel.setTrackPickerDeck(DeckId.A) },
+                                onSwipeTrack = { delta -> viewModel.switchTrack(DeckId.A, delta) },
+                                onSeekFraction = { viewModel.seekDeckFraction(DeckId.A, it) },
+                                onScratchStart = { viewModel.onScratchStart(DeckId.A) },
+                                onScratchDelta = { viewModel.onScratchDelta(DeckId.A, it) },
+                                onScratchEnd = { viewModel.onScratchEnd(DeckId.A) },
+                                onXyMove = { x, y -> viewModel.onXyPadMove(DeckId.A, x, y) },
+                                onXyRelease = { viewModel.onXyPadRelease(DeckId.A) },
+                                onToggleShiftLock = { viewModel.toggleShiftLock(DeckId.A) },
+                                onSelectFx = { viewModel.selectDeckFx(DeckId.A, it) },
+                                onStepLoopBeats = { viewModel.stepLoopBeats(DeckId.A, it) },
+                                onToggleLoop = { viewModel.toggleLoop(DeckId.A) },
+                                onTogglePlayPause = { viewModel.togglePlayPause(DeckId.A) },
+                                modifier = Modifier.weight(0.365f)
+                            )
 
-                CenterMixerConsole(
-                    deckA = uiState.deckA,
-                    deckB = uiState.deckB,
-                    masterBpm = uiState.masterBpm,
-                    beatStep = uiState.beatStep,
-                    keyLockEnabled = uiState.keyLockEnabled,
-                    crossfader = uiState.crossfader,
-                    onTapTempo = { viewModel.tapTempo() },
-                    onNudgeBpm = { viewModel.nudgeBpm(it) },
-                    onToggleSyncA = { viewModel.toggleSync(DeckId.A) },
-                    onToggleSyncB = { viewModel.toggleSync(DeckId.B) },
-                    onToggleKeyLock = { viewModel.toggleKeyLock() },
-                    onEqHighA = { viewModel.setDeckEqHigh(DeckId.A, it) },
-                    onEqMidA = { viewModel.setDeckEqMid(DeckId.A, it) },
-                    onEqLowA = { viewModel.setDeckEqLow(DeckId.A, it) },
-                    onFilterA = { viewModel.setDeckFilter(DeckId.A, it) },
-                    onEqHighB = { viewModel.setDeckEqHigh(DeckId.B, it) },
-                    onEqMidB = { viewModel.setDeckEqMid(DeckId.B, it) },
-                    onEqLowB = { viewModel.setDeckEqLow(DeckId.B, it) },
-                    onFilterB = { viewModel.setDeckFilter(DeckId.B, it) },
-                    onVolumeA = { viewModel.setDeckVolume(DeckId.A, it) },
-                    onVolumeB = { viewModel.setDeckVolume(DeckId.B, it) },
-                    onCrossfaderChange = { viewModel.setCrossfader(it) },
-                    modifier = Modifier.weight(0.27f)
-                )
+                            CenterMixerConsole(
+                                deckA = uiState.deckA,
+                                deckB = uiState.deckB,
+                                masterBpm = uiState.masterBpm,
+                                beatStep = uiState.beatStep,
+                                keyLockEnabled = uiState.keyLockEnabled,
+                                crossfader = uiState.crossfader,
+                                onTapTempo = { viewModel.tapTempo() },
+                                onNudgeBpm = { viewModel.nudgeBpm(it) },
+                                onToggleSyncA = { viewModel.toggleSync(DeckId.A) },
+                                onToggleSyncB = { viewModel.toggleSync(DeckId.B) },
+                                onToggleKeyLock = { viewModel.toggleKeyLock() },
+                                onEqHighA = { viewModel.setDeckEqHigh(DeckId.A, it) },
+                                onEqMidA = { viewModel.setDeckEqMid(DeckId.A, it) },
+                                onEqLowA = { viewModel.setDeckEqLow(DeckId.A, it) },
+                                onFilterA = { viewModel.setDeckFilter(DeckId.A, it) },
+                                onEqHighB = { viewModel.setDeckEqHigh(DeckId.B, it) },
+                                onEqMidB = { viewModel.setDeckEqMid(DeckId.B, it) },
+                                onEqLowB = { viewModel.setDeckEqLow(DeckId.B, it) },
+                                onFilterB = { viewModel.setDeckFilter(DeckId.B, it) },
+                                onVolumeA = { viewModel.setDeckVolume(DeckId.A, it) },
+                                onVolumeB = { viewModel.setDeckVolume(DeckId.B, it) },
+                                onCrossfaderChange = { viewModel.setCrossfader(it) },
+                                modifier = Modifier.weight(0.27f)
+                            )
 
-                DeckPanel(
-                    deck = uiState.deckB,
-                    libraryCount = if (uiState.deckB.sourceTab == MusicSourceTab.ONLINE_CATALOG &&
-                        uiState.remoteCatalogTracks.isNotEmpty()
-                    ) uiState.remoteCatalogTracks.size else uiState.localTracks.size,
-                    effectiveBpm = viewModel.effectiveBpmFor(uiState.deckB),
-                    onOpenTrackPicker = { viewModel.setTrackPickerDeck(DeckId.B) },
-                    onSwipeTrack = { delta -> viewModel.switchTrack(DeckId.B, delta) },
-                    onSeekFraction = { viewModel.seekDeckFraction(DeckId.B, it) },
-                    onScratchStart = { viewModel.onScratchStart(DeckId.B) },
-                    onScratchDelta = { viewModel.onScratchDelta(DeckId.B, it) },
-                    onScratchEnd = { viewModel.onScratchEnd(DeckId.B) },
-                    onXyMove = { x, y -> viewModel.onXyPadMove(DeckId.B, x, y) },
-                    onXyRelease = { viewModel.onXyPadRelease(DeckId.B) },
-                    onToggleShiftLock = { viewModel.toggleShiftLock(DeckId.B) },
-                    onSelectFx = { viewModel.selectDeckFx(DeckId.B, it) },
-                    onStepLoopBeats = { viewModel.stepLoopBeats(DeckId.B, it) },
-                    onToggleLoop = { viewModel.toggleLoop(DeckId.B) },
-                    onTogglePlayPause = { viewModel.togglePlayPause(DeckId.B) },
-                    modifier = Modifier.weight(0.365f)
-                )
+                            DeckPanel(
+                                deck = uiState.deckB,
+                                libraryCount = if (uiState.deckB.sourceTab == MusicSourceTab.ONLINE_CATALOG &&
+                                    uiState.remoteCatalogTracks.isNotEmpty()
+                                ) uiState.remoteCatalogTracks.size else uiState.localTracks.size,
+                                effectiveBpm = viewModel.effectiveBpmFor(uiState.deckB),
+                                onOpenTrackPicker = { viewModel.setTrackPickerDeck(DeckId.B) },
+                                onSwipeTrack = { delta -> viewModel.switchTrack(DeckId.B, delta) },
+                                onSeekFraction = { viewModel.seekDeckFraction(DeckId.B, it) },
+                                onScratchStart = { viewModel.onScratchStart(DeckId.B) },
+                                onScratchDelta = { viewModel.onScratchDelta(DeckId.B, it) },
+                                onScratchEnd = { viewModel.onScratchEnd(DeckId.B) },
+                                onXyMove = { x, y -> viewModel.onXyPadMove(DeckId.B, x, y) },
+                                onXyRelease = { viewModel.onXyPadRelease(DeckId.B) },
+                                onToggleShiftLock = { viewModel.toggleShiftLock(DeckId.B) },
+                                onSelectFx = { viewModel.selectDeckFx(DeckId.B, it) },
+                                onStepLoopBeats = { viewModel.stepLoopBeats(DeckId.B, it) },
+                                onToggleLoop = { viewModel.toggleLoop(DeckId.B) },
+                                onTogglePlayPause = { viewModel.togglePlayPause(DeckId.B) },
+                                modifier = Modifier.weight(0.365f)
+                            )
+                        }
+                    }
+
+                    MixerSkin.NEON_JOG_SPECTRUM -> NeonJogMixerUi(
+                        uiState = uiState,
+                        viewModel = viewModel,
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    MixerSkin.FULL_FADER_STRIP -> FullFaderMixerUi(
+                        uiState = uiState,
+                        viewModel = viewModel,
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    MixerSkin.STUDIO_CLUB_RACK -> StudioRackMixerUi(
+                        uiState = uiState,
+                        viewModel = viewModel,
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    MixerSkin.CYBER_WAVE_DUAL -> CyberWaveMixerUi(
+                        uiState = uiState,
+                        viewModel = viewModel,
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    MixerSkin.HYBRID_PAD_ARC -> HybridArcMixerUi(
+                        uiState = uiState,
+                        viewModel = viewModel,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
         }
 
@@ -373,6 +422,7 @@ fun MixerScreen(
 
 @Composable
 private fun MinimalTopBar(
+    activeSkin: MixerSkin,
     savedScreenCount: Int,
     screenMenuExpanded: Boolean,
     isFullscreen: Boolean,
@@ -390,117 +440,122 @@ private fun MinimalTopBar(
             .fillMaxWidth()
             .height(42.dp)
             .background(ConsoleDeckSurface)
-            .padding(horizontal = 12.dp)
     ) {
-        // Far left: App Title + slightly spaced Contact icon + Update Check icon beside it
         Row(
-            modifier = Modifier.align(Alignment.CenterStart),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            // Left zone: App Title + Contact icon + Update Check icon
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(DeckACyan)
-                )
-                Text(
-                    text = stringResource(R.string.app_name),
-                    color = TextPrimary,
-                    fontFamily = DisplayFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.5.sp,
-                    letterSpacing = 0.6.sp
-                )
-            }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(DeckACyan)
+                    )
+                    Text(
+                        text = stringResource(R.string.app_name),
+                        color = TextPrimary,
+                        fontFamily = DisplayFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.5.sp,
+                        letterSpacing = 0.6.sp,
+                        maxLines = 1
+                    )
+                }
 
-            Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(12.dp))
 
-            TopBarIconChip(
-                tag = "contact_links_button",
-                onClick = onOpenContactLinks
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Forum,
-                    contentDescription = stringResource(R.string.contact_button_desc),
-                    tint = DeckACyan,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
+                TopBarIconChip(
+                    tag = "contact_links_button",
+                    onClick = onOpenContactLinks
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Forum,
+                        contentDescription = stringResource(R.string.contact_button_desc),
+                        tint = DeckACyan,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
 
-            Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(6.dp))
 
-            TopBarIconChip(
-                tag = "check_update_button",
-                onClick = onCheckUpdate
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    if (isCheckingUpdate) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(14.dp),
-                            strokeWidth = 2.dp,
-                            color = DeckACyan
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Filled.SystemUpdate,
-                            contentDescription = stringResource(R.string.check_update_desc),
-                            tint = if (updateAvailable) FilterAmber else TextPrimary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                    if (updateAvailable && !isCheckingUpdate) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(FilterAmber)
-                        )
+                TopBarIconChip(
+                    tag = "check_update_button",
+                    onClick = onCheckUpdate
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (isCheckingUpdate) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = DeckACyan
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.SystemUpdate,
+                                contentDescription = stringResource(R.string.check_update_desc),
+                                tint = if (updateAvailable) FilterAmber else TextPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        if (updateAvailable && !isCheckingUpdate) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(FilterAmber)
+                            )
+                        }
                     }
                 }
             }
-        }
 
-        // Center-top: Prominent "Screen" drawer/popup button
-        Box(modifier = Modifier.align(Alignment.Center)) {
-            val buttonShape = RoundedCornerShape(8.dp)
-            Row(
-                modifier = Modifier
-                    .height(30.dp)
-                    .clip(buttonShape)
-                    .background(
-                        if (screenMenuExpanded) DeckACyan.copy(alpha = 0.24f)
-                        else ConsoleControlSurface
+            // Center-top: Unified "Screen" switcher button (6 DJ Layouts + HTML Screens)
+            Box(contentAlignment = Alignment.Center) {
+                val buttonShape = RoundedCornerShape(8.dp)
+                Row(
+                    modifier = Modifier
+                        .height(30.dp)
+                        .clip(buttonShape)
+                        .background(
+                            if (screenMenuExpanded) DeckACyan.copy(alpha = 0.24f)
+                            else ConsoleControlSurface
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = if (screenMenuExpanded) DeckACyan else DeckACyan.copy(alpha = 0.58f),
+                            shape = buttonShape
+                        )
+                        .clickable(onClick = onToggleScreenMenu)
+                        .padding(horizontal = 12.dp)
+                        .testTag("screen_menu_button"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.WebAsset,
+                        contentDescription = stringResource(R.string.screen_button_desc),
+                        tint = DeckACyan,
+                        modifier = Modifier.size(15.dp)
                     )
-                    .border(
-                        width = 1.dp,
-                        color = if (screenMenuExpanded) DeckACyan else DeckACyan.copy(alpha = 0.58f),
-                        shape = buttonShape
+                    Text(
+                        text = stringResource(R.string.screen_button_label),
+                        color = TextPrimary,
+                        fontFamily = DisplayFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.5.sp
                     )
-                    .clickable(onClick = onToggleScreenMenu)
-                    .padding(horizontal = 14.dp)
-                    .testTag("screen_menu_button"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.WebAsset,
-                    contentDescription = stringResource(R.string.screen_button_desc),
-                    tint = DeckACyan,
-                    modifier = Modifier.size(15.dp)
-                )
-                Text(
-                    text = stringResource(R.string.screen_button_label),
-                    color = TextPrimary,
-                    fontFamily = DisplayFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.5.sp
-                )
-                if (savedScreenCount > 0) {
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
@@ -509,53 +564,64 @@ private fun MinimalTopBar(
                             .padding(horizontal = 5.dp, vertical = 0.5.dp)
                     ) {
                         Text(
-                            text = "$savedScreenCount",
+                            text = if (savedScreenCount > 0) "S${activeSkin.number}·$savedScreenCount" else "S${activeSkin.number}",
                             color = DeckACyan,
                             fontFamily = MonoFontFamily,
                             fontWeight = FontWeight.Bold,
                             fontSize = 9.5.sp
                         )
                     }
+                    Icon(
+                        imageVector = Icons.Filled.ArrowDropDown,
+                        contentDescription = null,
+                        tint = TextSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
                 }
-                Icon(
-                    imageVector = Icons.Filled.ArrowDropDown,
-                    contentDescription = null,
-                    tint = TextSecondary,
-                    modifier = Modifier.size(16.dp)
-                )
+                if (screenMenuExpanded) {
+                    screenMenuContent()
+                }
             }
-            if (screenMenuExpanded) {
-                screenMenuContent()
-            }
-        }
 
-        // Far right: Master EQ / Audio Settings + Fullscreen toggle ONLY
-        Row(
-            modifier = Modifier.align(Alignment.CenterEnd),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            TopBarIconChip(
-                tag = "master_settings_button",
-                onClick = onOpenMasterSettings
+            // Right zone: Animated RGB NOVANEX badge centered in the open gap + Master Settings & Fullscreen
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Filled.Tune,
-                    contentDescription = stringResource(R.string.master_settings_desc),
-                    tint = TextPrimary,
-                    modifier = Modifier.size(17.dp)
-                )
-            }
-            TopBarIconChip(
-                tag = "fullscreen_toggle_button",
-                onClick = onToggleFullscreen
-            ) {
-                Icon(
-                    imageVector = if (isFullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
-                    contentDescription = stringResource(R.string.fullscreen_toggle_desc),
-                    tint = TextPrimary,
-                    modifier = Modifier.size(18.dp)
-                )
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    AnimatedNovanexRgbBadge()
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    TopBarIconChip(
+                        tag = "master_settings_button",
+                        onClick = onOpenMasterSettings
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Tune,
+                            contentDescription = stringResource(R.string.master_settings_desc),
+                            tint = TextPrimary,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                    TopBarIconChip(
+                        tag = "fullscreen_toggle_button",
+                        onClick = onToggleFullscreen
+                    ) {
+                        Icon(
+                            imageVector = if (isFullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
+                            contentDescription = stringResource(R.string.fullscreen_toggle_desc),
+                            tint = TextPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
             }
         }
 

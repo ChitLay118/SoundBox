@@ -1,11 +1,21 @@
 package com.example
 
+import androidx.media3.common.C
+import androidx.media3.common.audio.AudioProcessor
+import com.example.audio.DjDeckAudioProcessor
 import com.example.audio.DualDeckAudioEngine
 import com.example.data.RemoteAppUpdate
 import com.example.data.RemoteConfigRepository
 import com.example.data.SavedScreenRepository
 import com.example.data.TrackDownloader
+import com.example.model.DeckId
+import com.example.model.DeckUiState
+import com.example.model.FxType
 import com.example.model.MASTER_EQ_PRESETS
+import com.example.model.MasterDspState
+import com.example.model.MixerSkin
+import com.example.model.MixerUiState
+import com.example.model.PadAction
 import com.example.model.buildSeededWaveformShape
 import com.example.model.formatFileSize
 import com.example.model.formatTimeMs
@@ -16,6 +26,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.abs
 
 class ExampleUnitTest {
@@ -148,5 +160,68 @@ class ExampleUnitTest {
 
         assertEquals("SoundBox-v2.0.1-c12.apk", UpdateDownloadService.buildApkFileName("2.0.1", 12))
         assertEquals("SoundBox-v1.0_beta-c3.apk", UpdateDownloadService.buildApkFileName("1.0 beta", 3))
+    }
+
+    @Test
+    fun mixerSkinsAndSharedDefaults_areConsistentAndComplete() {
+        assertEquals(6, MixerSkin.entries.size)
+        assertEquals(listOf(1, 2, 3, 4, 5, 6), MixerSkin.entries.map { it.number })
+        assertEquals(6, MixerSkin.entries.map { it.testTagSuffix }.toSet().size)
+        assertEquals(MixerSkin.CLASSIC_VINYL, MixerUiState().activeSkin)
+
+        val defaultState = MixerUiState()
+        assertEquals(0.85f, defaultState.masterVolume, 0.0001f)
+        assertEquals(0.5f, defaultState.cueMix, 0.0001f)
+
+        val defaultDeck = DeckUiState(DeckId.A)
+        assertEquals(0.7f, defaultDeck.gain, 0.0001f)
+        assertEquals(0.5f, defaultDeck.eqMidHigh, 0.0001f)
+        assertEquals(0.5f, defaultDeck.eqSubBass, 0.0001f)
+        assertEquals(0f, defaultDeck.pitchPercent, 0.0001f)
+        assertEquals(0f, defaultDeck.fxWetDry, 0.0001f)
+        assertEquals(13, PadAction.entries.size)
+    }
+
+    @Test
+    fun djDeckAudioProcessor_processesPcm16SafelyAndComputesVu() {
+        assertEquals(0.5f, DjDeckAudioProcessor.softLimit(0.5f), 0.0001f)
+        assertTrue(DjDeckAudioProcessor.softLimit(2.5f) in 0.78f..0.995f)
+        assertTrue(DjDeckAudioProcessor.softLimit(-2.5f) in -0.995f..-0.78f)
+
+        val deck = DeckUiState(
+            deckId = DeckId.A,
+            eqSubBass = 0.8f,
+            eqLow = 0.75f,
+            filter = 0.3f,
+            selectedFx = FxType.ECHO,
+            fxWetDry = 0.5f,
+            isShiftLocked = true
+        )
+        val master = MasterDspState(reverbLevel = 0.35f, virtualizer = 0.4f, bassBoost = 0.5f)
+        val params = DjDeckAudioProcessor.buildParams(1L, deck, master)
+        assertTrue(params.subBassDb > 0f)
+        assertTrue(params.bassDb > 0f)
+        assertTrue(params.echoWet > 0f)
+        assertTrue(params.reverbWet >= 0.35f)
+
+        val processor = DjDeckAudioProcessor()
+        val format = AudioProcessor.AudioFormat(44_100, 2, C.ENCODING_PCM_16BIT)
+        assertEquals(format, processor.configure(format))
+        processor.flush()
+        processor.updateParams(params)
+
+        val input = ByteBuffer.allocateDirect(512 * 4).order(ByteOrder.nativeOrder())
+        for (i in 0 until 512) {
+            val s = (kotlin.math.sin(2.0 * Math.PI * 440.0 * i / 44_100.0) * 14_000.0).toInt().toShort()
+            input.putShort(s)
+            input.putShort(s)
+        }
+        input.flip()
+
+        processor.queueInput(input)
+        val output = processor.output
+        assertEquals(512 * 4, output.remaining())
+        assertTrue(processor.currentPcmRms > 0.1f)
+        processor.reset()
     }
 }
