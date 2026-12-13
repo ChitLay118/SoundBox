@@ -11,6 +11,8 @@ import com.example.data.TrackDownloader
 import com.example.model.DeckId
 import com.example.model.DeckUiState
 import com.example.model.FxType
+import com.example.model.GRAPHIC_EQ_14_LABELS
+import com.example.model.GRAPHIC_EQ_14_PRESETS
 import com.example.model.MASTER_EQ_PRESETS
 import com.example.model.MasterDspState
 import com.example.model.MixerSkin
@@ -164,14 +166,16 @@ class ExampleUnitTest {
 
     @Test
     fun mixerSkinsAndSharedDefaults_areConsistentAndComplete() {
-        assertEquals(6, MixerSkin.entries.size)
-        assertEquals(listOf(1, 2, 3, 4, 5, 6), MixerSkin.entries.map { it.number })
-        assertEquals(6, MixerSkin.entries.map { it.testTagSuffix }.toSet().size)
+        assertEquals(9, MixerSkin.entries.size)
+        assertEquals((1..9).toList(), MixerSkin.entries.map { it.number })
+        assertEquals(9, MixerSkin.entries.map { it.testTagSuffix }.toSet().size)
         assertEquals(MixerSkin.CLASSIC_VINYL, MixerUiState().activeSkin)
 
         val defaultState = MixerUiState()
         assertEquals(0.85f, defaultState.masterVolume, 0.0001f)
         assertEquals(0.5f, defaultState.cueMix, 0.0001f)
+        assertEquals(0.75f, defaultState.boothVolume, 0.0001f)
+        assertFalse(defaultState.linkEqChAB)
 
         val defaultDeck = DeckUiState(DeckId.A)
         assertEquals(0.7f, defaultDeck.gain, 0.0001f)
@@ -179,7 +183,41 @@ class ExampleUnitTest {
         assertEquals(0.5f, defaultDeck.eqSubBass, 0.0001f)
         assertEquals(0f, defaultDeck.pitchPercent, 0.0001f)
         assertEquals(0f, defaultDeck.fxWetDry, 0.0001f)
+        assertEquals(14, defaultDeck.graphicEq14.size)
+        assertTrue(defaultDeck.graphicEq14.all { it == 0.5f })
+        assertEquals(14, GRAPHIC_EQ_14_LABELS.size)
+        assertEquals(5, GRAPHIC_EQ_14_PRESETS.size)
+        GRAPHIC_EQ_14_PRESETS.values.forEach { bands ->
+            assertEquals(14, bands.size)
+            assertTrue(bands.all { it in 0f..1f })
+        }
         assertEquals(13, PadAction.entries.size)
+    }
+
+    @Test
+    fun graphicEq14AndCutFilters_mapAndBypassCleanly() {
+        val boostedBands = List(14) { idx -> if (idx == 0) 1f else if (idx == 13) 0f else 0.5f }
+        val activeDeck = DeckUiState(
+            deckId = DeckId.A,
+            graphicEq14 = boostedBands,
+            graphicEqEnabled = true,
+            lowCut = 0.6f,
+            highCut = 0.4f,
+            subBassLevel = 0.8f
+        )
+        val activeParams = DjDeckAudioProcessor.buildParams(2L, activeDeck, MasterDspState())
+        assertEquals(14, activeParams.graphicEq14Db.size)
+        assertEquals(12f, activeParams.graphicEq14Db[0], 0.01f)
+        assertEquals(-12f, activeParams.graphicEq14Db[13], 0.01f)
+        assertTrue(activeParams.lowCutHz > 30f)
+        assertTrue(activeParams.highCutHz < 18_000f)
+
+        val bypassedParams = DjDeckAudioProcessor.buildParams(
+            3L,
+            activeDeck.copy(graphicEqEnabled = false),
+            MasterDspState()
+        )
+        assertTrue(bypassedParams.graphicEq14Db.all { it == 0f })
     }
 
     @Test

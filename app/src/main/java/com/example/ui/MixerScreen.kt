@@ -63,9 +63,12 @@ import com.example.ui.modals.PermissionsRationaleDialog
 import com.example.ui.modals.UpdateAvailableDialog
 import com.example.ui.skins.CyberWaveMixerUi
 import com.example.ui.skins.FullFaderMixerUi
+import com.example.ui.skins.GraphicEq14BandMixerUi
 import com.example.ui.skins.HybridArcMixerUi
+import com.example.ui.skins.MatrixLedMixerUi
 import com.example.ui.skins.NeonJogMixerUi
 import com.example.ui.skins.StudioRackMixerUi
+import com.example.ui.skins.VortexArcMixerUi
 import com.example.ui.theme.ConsoleBackground
 import com.example.ui.theme.ConsoleBackgroundDeep
 import com.example.ui.theme.ConsoleBorder
@@ -149,7 +152,7 @@ fun MixerScreen(
                 onToggleFullscreen = { viewModel.toggleFullscreen() }
             )
 
-            // Instantaneously switch between all 6 DJ Mixer skins while sharing the live audio engine
+            // Instantaneously switch between all 9 DJ Mixer skins while sharing the live audio engine
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -260,6 +263,24 @@ fun MixerScreen(
                     )
 
                     MixerSkin.HYBRID_PAD_ARC -> HybridArcMixerUi(
+                        uiState = uiState,
+                        viewModel = viewModel,
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    MixerSkin.VORTEX_ARC_HEXPAD -> VortexArcMixerUi(
+                        uiState = uiState,
+                        viewModel = viewModel,
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    MixerSkin.MATRIX_LED_DUAL -> MatrixLedMixerUi(
+                        uiState = uiState,
+                        viewModel = viewModel,
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    MixerSkin.GRAPHIC_EQ_14BAND -> GraphicEq14BandMixerUi(
                         uiState = uiState,
                         viewModel = viewModel,
                         modifier = Modifier.fillMaxSize()

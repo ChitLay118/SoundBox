@@ -6,6 +6,7 @@ import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import com.example.model.DeckUiState
 import com.example.model.FxType
+import com.example.model.GRAPHIC_EQ_14_FREQS_HZ
 import com.example.model.MasterDspState
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -19,10 +20,10 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Pure-Kotlin real-time Media3 [AudioProcessor] performing 5/6-band EQ, resonant DJ low/high-pass
- * filtering, stereo Mid-Side virtualizer, Echo/Flanger/Reverb delay tails, soft limiting, and
- * sample-accurate RMS VU metering directly in decoded PCM audio — completely bypassing Android's
- * AudioEffect/AudioFlinger HAL so emulators and OEM devices never emit `status: -38` errors.
+ * Pure-Kotlin real-time Media3 [AudioProcessor] performing 5/6-band EQ, 14-band graphic EQ
+ * (`25Hz`–`16kHz`), Low-Cut/High-Cut filters, resonant DJ low/high-pass filtering, stereo
+ * Mid-Side virtualizer, Echo/Flanger/Reverb delay tails, soft limiting, and sample-accurate
+ * RMS VU metering directly in decoded PCM audio — zero AudioEffect/AudioFlinger HAL calls.
  */
 @UnstableApi
 class DjDeckAudioProcessor : BaseAudioProcessor() {
@@ -34,6 +35,9 @@ class DjDeckAudioProcessor : BaseAudioProcessor() {
         val midDb: Float = 0f,
         val midHighDb: Float = 0f,
         val highDb: Float = 0f,
+        val graphicEq14Db: List<Float> = List(14) { 0f },
+        val lowCutHz: Float = 0f,
+        val highCutHz: Float = 20_000f,
         val djFilter: Float = 0f, // -1f = LPF, 0f = bypass, +1f = HPF
         val stereoWidth: Float = 0f,
         val echoWet: Float = 0f,
@@ -196,6 +200,9 @@ class DjDeckAudioProcessor : BaseAudioProcessor() {
     private val midHighFilter = Biquad()
     private val highFilter = Biquad()
     private val sweepFilter = Biquad()
+    private val lowCutFilter = Biquad()
+    private val highCutFilter = Biquad()
+    private val graphicEqFilters = Array(14) { Biquad() }
 
     private var delayBufferL = FloatArray(0)
     private var delayBufferR = FloatArray(0)
@@ -267,19 +274,31 @@ class DjDeckAudioProcessor : BaseAudioProcessor() {
             var l = inputBuffer.getShort() / 32768f
             var r = if (channelCount == 2) inputBuffer.getShort() / 32768f else l
 
+            l = lowCutFilter.processLeft(l)
             l = subFilter.processLeft(l)
             l = bassFilter.processLeft(l)
             l = midFilter.processLeft(l)
             l = midHighFilter.processLeft(l)
             l = highFilter.processLeft(l)
+            for (b in graphicEqFilters.indices) {
+                val f = graphicEqFilters[b]
+                if (f.active) l = f.processLeft(l)
+            }
+            l = highCutFilter.processLeft(l)
             l = sweepFilter.processLeft(l)
 
             if (channelCount == 2) {
+                r = lowCutFilter.processRight(r)
                 r = subFilter.processRight(r)
                 r = bassFilter.processRight(r)
                 r = midFilter.processRight(r)
                 r = midHighFilter.processRight(r)
                 r = highFilter.processRight(r)
+                for (b in graphicEqFilters.indices) {
+                    val f = graphicEqFilters[b]
+                    if (f.active) r = f.processRight(r)
+                }
+                r = highCutFilter.processRight(r)
                 r = sweepFilter.processRight(r)
             } else {
                 r = l
@@ -373,6 +392,9 @@ class DjDeckAudioProcessor : BaseAudioProcessor() {
         midHighFilter.resetState()
         highFilter.resetState()
         sweepFilter.resetState()
+        lowCutFilter.resetState()
+        highCutFilter.resetState()
+        for (f in graphicEqFilters) f.resetState()
         if (delayBufferL.isNotEmpty()) {
             delayBufferL.fill(0f)
             delayBufferR.fill(0f)
@@ -395,6 +417,28 @@ class DjDeckAudioProcessor : BaseAudioProcessor() {
         midFilter.setPeaking(sampleRateHz, 900f, 0.9f, p.midDb)
         midHighFilter.setPeaking(sampleRateHz, 3200f, 0.9f, p.midHighDb)
         highFilter.setHighShelf(sampleRateHz, 8500f, p.highDb)
+
+        for (i in graphicEqFilters.indices) {
+            val db = p.graphicEq14Db.getOrElse(i) { 0f }
+            val freq = GRAPHIC_EQ_14_FREQS_HZ[i]
+            when (i) {
+                0 -> graphicEqFilters[i].setLowShelf(sampleRateHz, freq.coerceAtLeast(28f), db)
+                graphicEqFilters.lastIndex -> graphicEqFilters[i].setHighShelf(sampleRateHz, freq.coerceAtMost(sampleRateHz * 0.40f), db)
+                else -> graphicEqFilters[i].setPeaking(sampleRateHz, freq, 2.2f, db)
+            }
+        }
+
+        if (p.lowCutHz > 25f) {
+            lowCutFilter.setHighPass(sampleRateHz, p.lowCutHz, 0.75f)
+        } else {
+            lowCutFilter.setBypass()
+        }
+
+        if (p.highCutHz < 17_500f) {
+            highCutFilter.setLowPass(sampleRateHz, p.highCutHz, 0.75f)
+        } else {
+            highCutFilter.setBypass()
+        }
 
         when {
             p.lpFxCutoffRatio < 0.96f -> {
@@ -430,22 +474,39 @@ class DjDeckAudioProcessor : BaseAudioProcessor() {
             masterDsp: MasterDspState
         ): DspParams {
             val eqSub = (deckState.eqSubBass - 0.5f) * 2f
+            val subLevelExtra = (deckState.subBassLevel - 0.5f) * 2f
             val eqLow = (deckState.eqLow - 0.5f) * 2f
             val eqMid = (deckState.eqMid - 0.5f) * 2f
             val eqMidHigh = (deckState.eqMidHigh - 0.5f) * 2f
             val eqHigh = (deckState.eqHigh - 0.5f) * 2f
             val filter = (deckState.filter - 0.5f) * 2f
+            val sweepDelta = (deckState.sweepKnob - 0.5f) * 2f
+            val combinedFilter = (filter + sweepDelta).coerceIn(-1f, 1f)
 
             val masterBands = masterDsp.eqBands
             fun masterBand(idx: Int): Float = masterBands.getOrElse(idx) { 0f } * 7.5f
 
-            val subBassDb = (eqSub * 8f + masterBand(0) * 0.85f + masterDsp.bassBoost.coerceIn(0f, 1f) * 6.5f)
+            val subBassDb = (eqSub * 8f + subLevelExtra * 6f + masterBand(0) * 0.85f + masterDsp.bassBoost.coerceIn(0f, 1f) * 6.5f)
                 .coerceIn(-14f, 14f)
             val bassDb = (eqLow * 9f + masterBand(1) * 0.85f + masterDsp.bassBoost.coerceIn(0f, 1f) * 3.5f)
                 .coerceIn(-14f, 14f)
             val midDb = (eqMid * 9f + masterBand(2)).coerceIn(-14f, 14f)
             val midHighDb = (eqMidHigh * 9f + masterBand(3)).coerceIn(-14f, 14f)
             val highDb = (eqHigh * 9f + masterBand(4)).coerceIn(-14f, 14f)
+
+            val graphicEq14Db = if (deckState.graphicEqEnabled) {
+                List(14) { i ->
+                    ((deckState.graphicEq14.getOrElse(i) { 0.5f } - 0.5f) * 24f).coerceIn(-12f, 12f)
+                }
+            } else {
+                List(14) { 0f }
+            }
+            val lowCutHz = if (deckState.lowCut > 0.03f) {
+                25f * exp(deckState.lowCut.coerceIn(0f, 1f) * 3.0f)
+            } else 0f
+            val highCutHz = if (deckState.highCut < 0.97f) {
+                18_000f * exp(-(1f - deckState.highCut.coerceIn(0f, 1f)) * 2.4f)
+            } else 20_000f
 
             val fxWet = deckState.fxWetDry.coerceIn(0f, 1f)
             val fxDepth = deckState.fxDepth.coerceIn(0f, 1f)
@@ -476,7 +537,10 @@ class DjDeckAudioProcessor : BaseAudioProcessor() {
                 midDb = midDb,
                 midHighDb = midHighDb,
                 highDb = highDb,
-                djFilter = filter.coerceIn(-1f, 1f),
+                graphicEq14Db = graphicEq14Db,
+                lowCutHz = lowCutHz,
+                highCutHz = highCutHz,
+                djFilter = combinedFilter,
                 stereoWidth = masterDsp.virtualizer.coerceIn(0f, 1f),
                 echoWet = echoWet,
                 echoDelayRatio = xyX,

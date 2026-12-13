@@ -45,11 +45,29 @@ enum class MixerSkin(
         title = "6. Hybrid Pad & Arc Console",
         subtitle = "Asymmetric spectrum, LED strips & arc crossfader",
         testTagSuffix = "hybrid_pad_arc"
+    ),
+    VORTEX_ARC_HEXPAD(
+        number = 7,
+        title = "7. Vortex Arc & Hex-Pad (စောင်းတန်း EQ)",
+        subtitle = "Slanted EQ banks, vortex jogs & honeycomb pads",
+        testTagSuffix = "vortex_arc_hexpad"
+    ),
+    MATRIX_LED_DUAL(
+        number = 8,
+        title = "8. Matrix LED Dual-Rack (LED မီတာ)",
+        subtitle = "6-strip LED faders, dual meters, booth & crossfader",
+        testTagSuffix = "matrix_led_dual"
+    ),
+    GRAPHIC_EQ_14BAND(
+        number = 9,
+        title = "9. 14-Band Graphic EQ (14-Band ဂရပ်ဖစ် EQ)",
+        subtitle = "14-column LED spectrum matrix, 14-band EQ & link",
+        testTagSuffix = "graphic_eq_14band"
     )
 }
 
 /**
- * Interactive DJ performance pad actions shared across Skins 2–6.
+ * Interactive DJ performance pad actions shared across Skins 2–9.
  */
 enum class PadAction(val label: String) {
     HOT_CUE("HOT CUE"),
@@ -66,3 +84,33 @@ enum class PadAction(val label: String) {
     FX_SELECT("FX SELECT"),
     KEY_SHIFT("KEY SHIFT")
 }
+
+val GRAPHIC_EQ_14_LABELS = listOf(
+    "25Hz", "40Hz", "63Hz", "100Hz", "160Hz", "250Hz", "400Hz",
+    "630Hz", "1kHz", "1.6kHz", "2.5kHz", "4kHz", "6.3kHz", "16kHz"
+)
+
+val GRAPHIC_EQ_14_FREQS_HZ = floatArrayOf(
+    25f, 40f, 63f, 100f, 160f, 250f, 400f,
+    630f, 1000f, 1600f, 2500f, 4000f, 6300f, 16000f
+)
+
+val GRAPHIC_EQ_14_PRESETS: Map<String, List<Float>> = mapOf(
+    "FLAT" to List(14) { 0.5f },
+    "BASS BOOST" to listOf(
+        0.88f, 0.85f, 0.80f, 0.72f, 0.62f, 0.54f, 0.50f,
+        0.48f, 0.50f, 0.52f, 0.54f, 0.56f, 0.58f, 0.56f
+    ),
+    "VOCAL" to listOf(
+        0.34f, 0.36f, 0.40f, 0.44f, 0.48f, 0.56f, 0.66f,
+        0.74f, 0.78f, 0.76f, 0.68f, 0.60f, 0.55f, 0.52f
+    ),
+    "CLUB" to listOf(
+        0.82f, 0.78f, 0.72f, 0.64f, 0.54f, 0.46f, 0.44f,
+        0.48f, 0.54f, 0.62f, 0.68f, 0.74f, 0.78f, 0.74f
+    ),
+    "LIVE" to listOf(
+        0.64f, 0.66f, 0.62f, 0.56f, 0.52f, 0.50f, 0.56f,
+        0.62f, 0.66f, 0.70f, 0.72f, 0.76f, 0.72f, 0.68f
+    )
+)

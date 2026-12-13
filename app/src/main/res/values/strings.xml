@@ -4,7 +4,7 @@
     <!-- Minimal Top Bar -->
     <string name="screen_button_label">Screen</string>
     <string name="screen_button_desc">Open DJ layouts and saved HTML screens menu</string>
-    <string name="screen_section_dj_layouts">DJ PLAYER LAYOUTS (6 Skins)</string>
+    <string name="screen_section_dj_layouts">DJ PLAYER LAYOUTS (9 Skins)</string>
     <string name="screen_section_html_screens">CUSTOM HTML SCREENS</string>
     <string name="novanex_brand_label">NOVANEX</string>
     <string name="add_screen_label">Add Screen</string>

@@ -13,6 +13,7 @@ import com.example.data.TrackDownloader
 import com.example.model.DeckId
 import com.example.model.DeckUiState
 import com.example.model.FxType
+import com.example.model.GRAPHIC_EQ_14_PRESETS
 import com.example.model.LOOP_BEAT_OPTIONS
 import com.example.model.LocalAudioTrack
 import com.example.model.MASTER_EQ_PRESETS
@@ -570,6 +571,90 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(cueMix = value.coerceIn(0f, 1f)) }
     }
 
+    fun setBoothVolume(value: Float) {
+        _uiState.update { it.copy(boothVolume = value.coerceIn(0f, 1f)) }
+    }
+
+    fun setDeckLowCut(deckId: DeckId, value: Float) =
+        updateDeckDsp(deckId) { it.copy(lowCut = value.coerceIn(0f, 1f)) }
+
+    fun setDeckHighCut(deckId: DeckId, value: Float) =
+        updateDeckDsp(deckId) { it.copy(highCut = value.coerceIn(0f, 1f)) }
+
+    fun setDeckSweepKnob(deckId: DeckId, value: Float) =
+        updateDeckDsp(deckId) { it.copy(sweepKnob = value.coerceIn(0f, 1f)) }
+
+    fun setDeckSubBassLevel(deckId: DeckId, value: Float) =
+        updateDeckDsp(deckId) { it.copy(subBassLevel = value.coerceIn(0f, 1f)) }
+
+    fun setGraphicEqBand(deckId: DeckId, bandIndex: Int, value: Float) {
+        if (bandIndex !in 0 until 14) return
+        val clamped = value.coerceIn(0f, 1f)
+        val linked = _uiState.value.linkEqChAB
+        if (linked) {
+            updateBothDecksDsp { deck ->
+                val next = deck.graphicEq14.toMutableList().apply { this[bandIndex] = clamped }
+                deck.copy(graphicEq14 = next, activeEqPreset = "CUSTOM")
+            }
+        } else {
+            updateDeckDsp(deckId) { deck ->
+                val next = deck.graphicEq14.toMutableList().apply { this[bandIndex] = clamped }
+                deck.copy(graphicEq14 = next, activeEqPreset = "CUSTOM")
+            }
+        }
+    }
+
+    fun setGraphicEqEnabled(deckId: DeckId, enabled: Boolean) {
+        if (_uiState.value.linkEqChAB) {
+            updateBothDecksDsp { it.copy(graphicEqEnabled = enabled) }
+        } else {
+            updateDeckDsp(deckId) { it.copy(graphicEqEnabled = enabled) }
+        }
+    }
+
+    fun applyGraphicEqPreset(deckId: DeckId, presetName: String) {
+        val bands = GRAPHIC_EQ_14_PRESETS[presetName] ?: return
+        if (_uiState.value.linkEqChAB) {
+            updateBothDecksDsp {
+                it.copy(
+                    graphicEq14 = bands.toList(),
+                    graphicEqEnabled = true,
+                    activeEqPreset = presetName
+                )
+            }
+        } else {
+            updateDeckDsp(deckId) {
+                it.copy(
+                    graphicEq14 = bands.toList(),
+                    graphicEqEnabled = true,
+                    activeEqPreset = presetName
+                )
+            }
+        }
+    }
+
+    fun resetGraphicEq(deckId: DeckId) = applyGraphicEqPreset(deckId, "FLAT")
+
+    fun toggleLinkEqChAB() {
+        val nextLinked = !_uiState.value.linkEqChAB
+        _uiState.update { state ->
+            if (nextLinked) {
+                val syncedB = state.deckB.copy(
+                    graphicEq14 = state.deckA.graphicEq14.toList(),
+                    graphicEqEnabled = state.deckA.graphicEqEnabled,
+                    activeEqPreset = state.deckA.activeEqPreset
+                )
+                state.copy(linkEqChAB = true, deckB = syncedB)
+            } else {
+                state.copy(linkEqChAB = false)
+            }
+        }
+        val snap = _uiState.value
+        audioEngine.applyDeckDsp(snap.deckA, snap.masterDsp)
+        audioEngine.applyDeckDsp(snap.deckB, snap.masterDsp)
+        postStatus(if (nextLinked) "EQ Link CH A+B ON" else "EQ Link CH A+B OFF")
+    }
+
     fun setCrossfader(value: Float) {
         val clamped = value.coerceIn(-1f, 1f)
         _uiState.update { it.copy(crossfader = clamped) }
@@ -1074,6 +1159,18 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
         val snap = _uiState.value
         val deck = if (deckId == DeckId.A) snap.deckA else snap.deckB
         audioEngine.applyDeckDsp(deck, snap.masterDsp)
+    }
+
+    private fun updateBothDecksDsp(transform: (DeckUiState) -> DeckUiState) {
+        _uiState.update { state ->
+            state.copy(
+                deckA = transform(state.deckA),
+                deckB = transform(state.deckB)
+            )
+        }
+        val snap = _uiState.value
+        audioEngine.applyDeckDsp(snap.deckA, snap.masterDsp)
+        audioEngine.applyDeckDsp(snap.deckB, snap.masterDsp)
     }
 
     private fun beatWindowMs(beats: Int, bpm: Float): Long {

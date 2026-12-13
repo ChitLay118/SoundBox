@@ -134,7 +134,14 @@ data class DeckUiState(
     val loopEndMs: Long = 0L,
     val isSynced: Boolean = false,
     val vuLevel: Float = 0f,
-    val vuPeak: Float = 0f
+    val vuPeak: Float = 0f,
+    val graphicEq14: List<Float> = List(14) { 0.5f },
+    val graphicEqEnabled: Boolean = true,
+    val activeEqPreset: String = "FLAT",
+    val lowCut: Float = 0f,
+    val highCut: Float = 1f,
+    val sweepKnob: Float = 0.5f,
+    val subBassLevel: Float = 0.5f
 ) {
     val progressFraction: Float
         get() = if (durationMs > 0L) {
@@ -154,6 +161,8 @@ data class MixerUiState(
     val crossfader: Float = 0f,
     val masterVolume: Float = 0.85f,
     val cueMix: Float = 0.5f,
+    val boothVolume: Float = 0.75f,
+    val linkEqChAB: Boolean = false,
     val isFullscreen: Boolean = true,
     val localTracks: List<LocalAudioTrack> = emptyList(),
     val isScanningTracks: Boolean = false,
