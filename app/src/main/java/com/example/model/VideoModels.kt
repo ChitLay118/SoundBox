@@ -21,6 +21,19 @@ enum class MediaPickerTab(val label: String) {
 }
 
 /**
+ * Playback resolution tier for embedded YouTube decks:
+ * - [RESOLVING]: probing Piped/Invidious mirrors for direct ExoPlayer streams
+ * - [EXO_STREAM]: playing direct MP4/WebM stream inside ExoPlayer with full DSP mixer control
+ * - [MOBILE_WEB]: playing via direct `m.youtube.com/watch` + `<video>` DOM JS bridge fallback
+ */
+enum class YouTubePlaybackTier {
+    NONE,
+    RESOLVING,
+    EXO_STREAM,
+    MOBILE_WEB
+}
+
+/**
  * Video source loaded onto an individual deck (local file, stream URL, or YouTube video).
  */
 data class DeckVideoState(
@@ -30,10 +43,16 @@ data class DeckVideoState(
     val youtubeVideoId: String? = null,
     val channelName: String = "",
     val thumbnailUrl: String = "",
-    val isRemoteStream: Boolean = false
+    val isRemoteStream: Boolean = false,
+    val playbackTier: YouTubePlaybackTier = YouTubePlaybackTier.NONE,
+    val resolvedVideoUrl: String? = null,
+    val resolvedAudioUrl: String? = null
 ) {
     val isYouTube: Boolean
         get() = !youtubeVideoId.isNullOrBlank()
+
+    val isUsingExoPlayer: Boolean
+        get() = !isYouTube || playbackTier == YouTubePlaybackTier.EXO_STREAM
 }
 
 /**

@@ -121,22 +121,37 @@ fun MixerScreen(
     onOpenExternalUrl: (String) -> Unit
 ) {
     val context = LocalContext.current
-    val videoHost = remember { DualDeckYouTubeHost() }
+    val videoHost = remember(viewModel) {
+        DualDeckYouTubeHost { deckId, positionMs, durationMs, actualPlaying ->
+            viewModel.onYouTubeWebTelemetry(deckId, positionMs, durationMs, actualPlaying)
+        }
+    }
     val isVideoSuspended = (uiState.activeScreen != null) || appControlState.isMaintenanceLocked
     val ytVolA = viewModel.effectiveYoutubeVolume(DeckId.A)
     val ytVolB = viewModel.effectiveYoutubeVolume(DeckId.B)
+    val ytRateA = viewModel.effectivePlaybackRate(DeckId.A)
+    val ytRateB = viewModel.effectivePlaybackRate(DeckId.B)
+
+    LaunchedEffect(viewModel, videoHost) {
+        viewModel.webSeekEvents.collect { (deckId, targetMs) ->
+            videoHost.seekDeck(deckId, targetMs)
+        }
+    }
 
     LaunchedEffect(
         uiState.deckA.mediaMode,
         uiState.deckA.videoState?.youtubeVideoId,
+        uiState.deckA.videoState?.playbackTier,
         uiState.deckA.isPlaying,
         ytVolA,
+        ytRateA,
         isVideoSuspended
     ) {
         videoHost.syncDeck(
             context = context,
             deck = uiState.deckA,
             effectiveVolume = ytVolA,
+            playbackRate = ytRateA,
             isSuspended = isVideoSuspended
         )
     }
@@ -144,14 +159,17 @@ fun MixerScreen(
     LaunchedEffect(
         uiState.deckB.mediaMode,
         uiState.deckB.videoState?.youtubeVideoId,
+        uiState.deckB.videoState?.playbackTier,
         uiState.deckB.isPlaying,
         ytVolB,
+        ytRateB,
         isVideoSuspended
     ) {
         videoHost.syncDeck(
             context = context,
             deck = uiState.deckB,
             effectiveVolume = ytVolB,
+            playbackRate = ytRateB,
             isSuspended = isVideoSuspended
         )
     }

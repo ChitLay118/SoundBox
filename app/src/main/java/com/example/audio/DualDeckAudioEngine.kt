@@ -21,6 +21,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MergingMediaSource
 import com.example.model.DeckId
 import com.example.model.DeckUiState
 import com.example.model.LocalAudioTrack
@@ -65,6 +66,7 @@ class DualDeckAudioEngine(
     private class DeckChannel(
         val deckId: DeckId,
         val processor: DjDeckAudioProcessor,
+        val mediaSourceFactory: DefaultMediaSourceFactory,
         val player: ExoPlayer
     ) {
         val meter = DeckMeterState()
@@ -98,7 +100,7 @@ class DualDeckAudioEngine(
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
         val httpFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent("SoundBox-Android/1.0")
+            .setUserAgent("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(25_000)
@@ -141,7 +143,12 @@ class DualDeckAudioEngine(
                     }
                 })
             }
-        return DeckChannel(deckId = deckId, processor = processor, player = player)
+        return DeckChannel(
+            deckId = deckId,
+            processor = processor,
+            mediaSourceFactory = mediaSourceFactory,
+            player = player
+        )
     }
 
     fun loadTrack(deckId: DeckId, track: LocalAudioTrack, autoPlay: Boolean) {
@@ -162,6 +169,29 @@ class DualDeckAudioEngine(
         channel.currentWaveform = waveform
         channel.hasLoadedMedia = true
         channel.player.setMediaItem(MediaItem.fromUri(uriString.toUri()))
+        channel.player.prepare()
+        channel.player.seekTo(0L)
+        channel.player.playWhenReady = autoPlay
+    }
+
+    fun loadYouTubeResolvedStream(
+        deckId: DeckId,
+        videoUrl: String,
+        audioUrl: String?,
+        autoPlay: Boolean,
+        waveform: List<Float> = emptyList()
+    ) {
+        if (released) return
+        val channel = channelFor(deckId)
+        channel.currentWaveform = waveform
+        channel.hasLoadedMedia = true
+        if (audioUrl.isNullOrBlank()) {
+            channel.player.setMediaItem(MediaItem.fromUri(videoUrl.toUri()))
+        } else {
+            val videoSource = channel.mediaSourceFactory.createMediaSource(MediaItem.fromUri(videoUrl.toUri()))
+            val audioSource = channel.mediaSourceFactory.createMediaSource(MediaItem.fromUri(audioUrl.toUri()))
+            channel.player.setMediaSource(MergingMediaSource(videoSource, audioSource))
+        }
         channel.player.prepare()
         channel.player.seekTo(0L)
         channel.player.playWhenReady = autoPlay

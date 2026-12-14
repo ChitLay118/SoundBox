@@ -20,6 +20,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -63,6 +65,7 @@ import com.example.R
 import com.example.model.DeckId
 import com.example.model.DeckMediaMode
 import com.example.model.DeckUiState
+import com.example.model.YouTubePlaybackTier
 import com.example.ui.theme.ConsoleBackgroundDeep
 import com.example.ui.theme.ConsoleControlSurface
 import com.example.ui.theme.DeckACyan
@@ -71,20 +74,24 @@ import com.example.ui.theme.DisplayFontFamily
 import com.example.ui.theme.FilterAmber
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.UiFontFamily
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * Provides persistent Deck A and Deck B YouTube WebView controllers across all 9 DJ Mixer skins
- * so switching skins never reloads, pauses, or interrupts video playback.
+ * Provides persistent Deck A and Deck B YouTube mobile-watch WebView fallback controllers
+ * across all 9 DJ Mixer skins so switching skins never reloads, pauses, or interrupts playback.
  */
 val LocalDualDeckVideoHost = compositionLocalOf<DualDeckYouTubeHost?> { null }
 val LocalIsVideoSuspended = compositionLocalOf { false }
 
 @Stable
-class DualDeckYouTubeHost {
-    private val slotA = DeckYouTubeSlot(DeckId.A)
-    private val slotB = DeckYouTubeSlot(DeckId.B)
+class DualDeckYouTubeHost(
+    private val onTelemetry: (DeckId, Long, Long, Boolean) -> Unit = { _, _, _, _ -> }
+) {
+    private val slotA = DeckYouTubeSlot(DeckId.A, onTelemetry)
+    private val slotB = DeckYouTubeSlot(DeckId.B, onTelemetry)
 
     private fun slotFor(deckId: DeckId): DeckYouTubeSlot =
         if (deckId == DeckId.A) slotA else slotB
@@ -93,11 +100,14 @@ class DualDeckYouTubeHost {
         context: Context,
         deck: DeckUiState,
         effectiveVolume: Float,
+        playbackRate: Float = 1.0f,
         isSuspended: Boolean
     ) {
         val slot = slotFor(deck.deckId)
-        val videoId = deck.videoState?.youtubeVideoId?.takeIf {
-            deck.mediaMode == DeckMediaMode.YOUTUBE_VIDEO
+        val videoState = deck.videoState
+        val videoId = videoState?.youtubeVideoId?.takeIf {
+            deck.mediaMode == DeckMediaMode.YOUTUBE_VIDEO &&
+                videoState.playbackTier == YouTubePlaybackTier.MOBILE_WEB
         }
         if (videoId.isNullOrBlank()) {
             slot.clear()
@@ -109,8 +119,13 @@ class DualDeckYouTubeHost {
             videoId = videoId,
             desiredPlaying = deck.isPlaying && !isSuspended,
             desiredVolume = vol0To100,
+            desiredRate = playbackRate.coerceIn(0.5f, 2.0f),
             isSuspended = isSuspended
         )
+    }
+
+    fun seekDeck(deckId: DeckId, positionMs: Long) {
+        slotFor(deckId).seekToMs(positionMs)
     }
 
     fun attachToContainer(
@@ -144,26 +159,26 @@ class DualDeckYouTubeHost {
         }
     }
 
-    fun fallbackStageFor(deckId: DeckId): Int = slotFor(deckId).fallbackStage
-
     fun releaseAll() {
         slotA.clear()
         slotB.clear()
     }
 }
 
-private class DeckYouTubeSlot(val deckId: DeckId) {
+private class DeckYouTubeSlot(
+    val deckId: DeckId,
+    private val onTelemetry: (DeckId, Long, Long, Boolean) -> Unit
+) {
     var webView: WebView? = null
         private set
     var loadedVideoId: String? = null
-        private set
-    var fallbackStage by mutableIntStateOf(0)
         private set
     var isReady by mutableStateOf(false)
         private set
 
     private var desiredPlaying: Boolean = true
     private var desiredVolume0To100: Int = 85
+    private var desiredPlaybackRate: Float = 1.0f
     private var lastSuspended: Boolean = false
 
     fun sync(
@@ -171,10 +186,12 @@ private class DeckYouTubeSlot(val deckId: DeckId) {
         videoId: String,
         desiredPlaying: Boolean,
         desiredVolume: Int,
+        desiredRate: Float,
         isSuspended: Boolean
     ) {
         this.desiredPlaying = desiredPlaying
         this.desiredVolume0To100 = desiredVolume
+        this.desiredPlaybackRate = desiredRate
 
         val wv = ensureWebView(context, videoId)
         wv.visibility = if (isSuspended) View.GONE else View.VISIBLE
@@ -182,7 +199,7 @@ private class DeckYouTubeSlot(val deckId: DeckId) {
         if (isSuspended && !lastSuspended) {
             lastSuspended = true
             wv.post {
-                wv.evaluateJavascript("if(window.pauseDeckVideo) pauseDeckVideo();", null)
+                wv.evaluateJavascript("if(window.pauseDeckVideo) window.pauseDeckVideo();", null)
                 wv.onPause()
             }
             return
@@ -198,15 +215,23 @@ private class DeckYouTubeSlot(val deckId: DeckId) {
         }
     }
 
+    fun seekToMs(positionMs: Long) {
+        val wv = webView ?: return
+        val seconds = (positionMs.coerceAtLeast(0L) / 1000.0)
+        val formatted = String.format(Locale.US, "%.3f", seconds)
+        wv.post {
+            wv.evaluateJavascript("if(window.seekDeckVideo) window.seekDeckVideo($formatted);", null)
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     fun ensureWebView(context: Context, videoId: String): WebView {
         val existing = webView
         if (existing != null) {
             if (loadedVideoId != videoId) {
                 loadedVideoId = videoId
-                fallbackStage = 0
                 isReady = false
-                loadStage(existing, videoId, stage = 0)
+                loadMobileWatchUrl(existing, videoId)
             }
             return existing
         }
@@ -222,6 +247,9 @@ private class DeckYouTubeSlot(val deckId: DeckId) {
             val cookieMgr = CookieManager.getInstance()
             cookieMgr.setAcceptCookie(true)
             cookieMgr.setAcceptThirdPartyCookies(this, true)
+            cookieMgr.setCookie("https://m.youtube.com", "SOCS=CAI; path=/")
+            cookieMgr.setCookie("https://www.youtube.com", "SOCS=CAI; path=/")
+            cookieMgr.setCookie("https://m.youtube.com", "CONSENSUS=YES+cb; path=/")
 
             settings.apply {
                 javaScriptEnabled = true
@@ -242,20 +270,8 @@ private class DeckYouTubeSlot(val deckId: DeckId) {
             addJavascriptInterface(
                 object {
                     @JavascriptInterface
-                    fun onPlayerReady() {
-                        isReady = true
-                        post { dispatchControlJs(this@apply) }
-                    }
-
-                    @JavascriptInterface
-                    fun onPlayerError(code: Int) {
-                        val currentId = loadedVideoId ?: return
-                        if (code in EMBED_FALLBACK_ERROR_CODES && fallbackStage < 2) {
-                            val nextStage = fallbackStage + 1
-                            fallbackStage = nextStage
-                            isReady = false
-                            post { loadStage(this@apply, currentId, nextStage) }
-                        }
+                    fun onTelemetry(positionMs: Long, durationMs: Long, playing: Boolean) {
+                        onTelemetry(deckId, positionMs, durationMs, playing)
                     }
                 },
                 "SoundBoxYtBridge"
@@ -266,30 +282,29 @@ private class DeckYouTubeSlot(val deckId: DeckId) {
                     view: WebView?,
                     request: WebResourceRequest?
                 ): Boolean {
-                    val host = request?.url?.host?.lowercase().orEmpty()
-                    val allowed = host.endsWith("youtube.com") ||
-                        host.endsWith("youtube-nocookie.com") ||
-                        host.endsWith("ytimg.com") ||
-                        host.endsWith("googlevideo.com") ||
-                        host.endsWith("ggpht.com")
-                    return !allowed
+                    if (request?.isForMainFrame == false) return false
+                    val url = request?.url ?: return true
+                    val host = url.host?.lowercase().orEmpty()
+                    val isWatchUrl = host.endsWith("youtube.com") && url.path == "/watch"
+                    val allowedAuthHost = host.endsWith("consent.youtube.com") ||
+                        host.endsWith("accounts.google.com")
+                    return !(isWatchUrl || allowedAuthHost)
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
-                    if (fallbackStage == 2 && view != null) {
+                    if (view != null) {
                         isReady = true
                         view.post {
                             view.evaluateJavascript(
-                                buildMobileWatchViewportJs(
+                                buildMobileWatchBridgeJs(
                                     initialVolume = desiredVolume0To100,
+                                    initialPlaybackRate = desiredPlaybackRate,
                                     desiredPlaying = desiredPlaying
                                 ),
                                 null
                             )
                         }
-                    } else if (view != null) {
-                        view.post { dispatchControlJs(view) }
                     }
                 }
             }
@@ -297,45 +312,23 @@ private class DeckYouTubeSlot(val deckId: DeckId) {
 
         webView = created
         loadedVideoId = videoId
-        fallbackStage = 0
         isReady = false
-        loadStage(created, videoId, stage = 0)
+        loadMobileWatchUrl(created, videoId)
         return created
     }
 
-    private fun loadStage(wv: WebView, videoId: String, stage: Int) {
-        when (stage) {
-            0 -> {
-                val html = buildEmbeddedYouTubeHtml(
-                    videoId = videoId,
-                    useNoCookie = false,
-                    initialVolume = desiredVolume0To100,
-                    initialPlaying = desiredPlaying
-                )
-                wv.loadDataWithBaseURL("https://www.youtube.com", html, "text/html", "UTF-8", null)
-            }
-            1 -> {
-                val html = buildEmbeddedYouTubeHtml(
-                    videoId = videoId,
-                    useNoCookie = true,
-                    initialVolume = desiredVolume0To100,
-                    initialPlaying = desiredPlaying
-                )
-                wv.loadDataWithBaseURL("https://www.youtube-nocookie.com", html, "text/html", "UTF-8", null)
-            }
-            else -> {
-                wv.loadUrl(
-                    "https://m.youtube.com/watch?v=$videoId",
-                    mapOf("Referer" to "https://www.youtube.com")
-                )
-            }
-        }
+    private fun loadMobileWatchUrl(wv: WebView, videoId: String) {
+        wv.loadUrl(
+            buildMobileWatchUrl(videoId),
+            mapOf("Referer" to "https://m.youtube.com/")
+        )
     }
 
     private fun dispatchControlJs(wv: WebView) {
         val script = buildDeckYouTubeControlJs(
             play = desiredPlaying,
-            volumePercent = desiredVolume0To100
+            volumePercent = desiredVolume0To100,
+            playbackRate = desiredPlaybackRate
         )
         wv.post { wv.evaluateJavascript(script, null) }
     }
@@ -344,7 +337,6 @@ private class DeckYouTubeSlot(val deckId: DeckId) {
         val wv = webView ?: return
         webView = null
         loadedVideoId = null
-        fallbackStage = 0
         isReady = false
         wv.post {
             runCatching {
@@ -358,7 +350,6 @@ private class DeckYouTubeSlot(val deckId: DeckId) {
     }
 
     companion object {
-        private val EMBED_FALLBACK_ERROR_CODES = setOf(2, 5, 100, 101, 150, 153)
         private const val CHROME_MOBILE_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
     }
@@ -367,10 +358,10 @@ private class DeckYouTubeSlot(val deckId: DeckId) {
 /**
  * Compact, hardware-accelerated embedded mini video viewport rendered directly inside Deck A
  * or Deck B across all 9 DJ Mixer skins. Supports:
- * - Local / Stream URL video rendered through the deck's ExoPlayer (`TextureView` center-cropped
- *   like `RESIZE_MODE_ZOOM` with Deck EQ/Volume/Crossfader DSP routing)
- * - YouTube IFrame WebView persisted in [DualDeckYouTubeHost] so switching between all 9 skins
- *   never pauses, reloads, or interrupts simultaneous dual-deck playback.
+ * - Tier 1 (Primary): Local video, Stream URL, and resolved YouTube MP4/WebM streams rendered via
+ *   Media3 [ExoPlayer] (`TextureView` center-crop + full PCM DSP EQ/Filter/Pitch/Crossfader/VU).
+ * - Tier 2 (Fallback): Direct `m.youtube.com/watch` inside a persistent [DualDeckYouTubeHost]
+ *   WebView with `<video>` DOM JS bridge so Error 152-4 never occurs and Deck A/B mix cleanly.
  */
 @Composable
 fun EmbeddedDeckVideoPlayer(
@@ -412,48 +403,91 @@ fun EmbeddedDeckVideoPlayer(
             }
 
             DeckMediaMode.YOUTUBE_VIDEO -> {
-                val ytId = videoState.youtubeVideoId.orEmpty()
-                if (ytId.isNotBlank() && videoHost != null) {
-                    var containerRef by remember { mutableStateOf<FrameLayout?>(null) }
+                when (videoState.playbackTier) {
+                    YouTubePlaybackTier.EXO_STREAM -> {
+                        DeckExoTextureSurface(
+                            exoPlayer = exoPlayer,
+                            isSuspended = isSuspendedForOverlay,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
 
-                    DisposableEffect(deck.deckId, ytId) {
-                        onDispose {
-                            containerRef?.let { container ->
-                                videoHost.detachIfCurrent(deck.deckId, container)
+                    YouTubePlaybackTier.RESOLVING, YouTubePlaybackTier.NONE -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(ConsoleBackgroundDeep, Color.Black)
+                                    )
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(22.dp),
+                                    strokeWidth = 2.2.dp,
+                                    color = accent
+                                )
+                                Text(
+                                    text = stringResource(R.string.connecting_youtube_stream),
+                                    color = TextSecondary,
+                                    fontFamily = UiFontFamily,
+                                    fontSize = 9.sp,
+                                    maxLines = 1
+                                )
                             }
-                            containerRef = null
                         }
                     }
 
-                    AndroidView(
-                        modifier = Modifier.fillMaxSize(),
-                        factory = { ctx ->
-                            FrameLayout(ctx).apply {
-                                layoutParams = ViewGroup.LayoutParams(
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                    ViewGroup.LayoutParams.MATCH_PARENT
-                                )
-                                containerRef = this
-                                videoHost.attachToContainer(
-                                    context = context,
-                                    deckId = deck.deckId,
-                                    videoId = ytId,
-                                    container = this,
-                                    isSuspended = isSuspendedForOverlay
-                                )
+                    YouTubePlaybackTier.MOBILE_WEB -> {
+                        val ytId = videoState.youtubeVideoId.orEmpty()
+                        if (ytId.isNotBlank() && videoHost != null) {
+                            var containerRef by remember { mutableStateOf<FrameLayout?>(null) }
+
+                            DisposableEffect(deck.deckId, ytId) {
+                                onDispose {
+                                    containerRef?.let { container ->
+                                        videoHost.detachIfCurrent(deck.deckId, container)
+                                    }
+                                    containerRef = null
+                                }
                             }
-                        },
-                        update = { container ->
-                            containerRef = container
-                            videoHost.attachToContainer(
-                                context = context,
-                                deckId = deck.deckId,
-                                videoId = ytId,
-                                container = container,
-                                isSuspended = isSuspendedForOverlay
+
+                            AndroidView(
+                                modifier = Modifier.fillMaxSize(),
+                                factory = { ctx ->
+                                    FrameLayout(ctx).apply {
+                                        layoutParams = ViewGroup.LayoutParams(
+                                            ViewGroup.LayoutParams.MATCH_PARENT,
+                                            ViewGroup.LayoutParams.MATCH_PARENT
+                                        )
+                                        containerRef = this
+                                        videoHost.attachToContainer(
+                                            context = context,
+                                            deckId = deck.deckId,
+                                            videoId = ytId,
+                                            container = this,
+                                            isSuspended = isSuspendedForOverlay
+                                        )
+                                    }
+                                },
+                                update = { container ->
+                                    containerRef = container
+                                    videoHost.attachToContainer(
+                                        context = context,
+                                        deckId = deck.deckId,
+                                        videoId = ytId,
+                                        container = container,
+                                        isSuspended = isSuspendedForOverlay
+                                    )
+                                }
                             )
                         }
-                    )
+                    }
                 }
             }
 
@@ -474,8 +508,18 @@ fun EmbeddedDeckVideoPlayer(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            val badgeText = if (videoState.isYouTube) "YT" else if (videoState.isRemoteStream) "LIVE" else "VID"
-            val badgeColor = if (videoState.isYouTube) FilterAmber else accent
+            val badgeText = when {
+                videoState.isYouTube && videoState.playbackTier == YouTubePlaybackTier.EXO_STREAM -> "YT HD"
+                videoState.isYouTube && videoState.playbackTier == YouTubePlaybackTier.RESOLVING -> "YT..."
+                videoState.isYouTube -> "YT WEB"
+                videoState.isRemoteStream -> "LIVE"
+                else -> "VID"
+            }
+            val badgeColor = if (videoState.isYouTube) {
+                if (videoState.playbackTier == YouTubePlaybackTier.EXO_STREAM) accent else FilterAmber
+            } else {
+                accent
+            }
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(3.dp))
@@ -503,7 +547,7 @@ fun EmbeddedDeckVideoPlayer(
                 modifier = Modifier.weight(1f)
             )
 
-            // Play/Pause quick badge for local/YouTube inside viewport
+            // Play/Pause quick badge inside viewport
             Box(
                 modifier = Modifier
                     .size(20.dp)
@@ -651,206 +695,172 @@ private fun applyCenterCropMatrix(view: TextureView, videoW: Int, videoH: Int) {
     view.setTransform(matrix)
 }
 
-internal fun buildEmbeddedYouTubeHtml(
-    videoId: String,
-    useNoCookie: Boolean,
-    initialVolume: Int,
-    initialPlaying: Boolean
-): String {
-    val safeVol = initialVolume.coerceIn(0, 100)
-    val hostOrigin = if (useNoCookie) "https://www.youtube-nocookie.com" else "https://www.youtube.com"
-    val autoFlag = if (initialPlaying) 1 else 0
-    return """
-        <!DOCTYPE html>
-        <html>
-        <head>
-          <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-          <style>
-            * { margin: 0; padding: 0; background: #000; overflow: hidden; }
-            html, body, #player { width: 100%; height: 100%; }
-          </style>
-        </head>
-        <body>
-          <div id="player"></div>
-          <script src="https://www.youtube.com/iframe_api"></script>
-          <script>
-            var player = null;
-            var __sbDesiredPlaying = ${if (initialPlaying) "true" else "false"};
-            var __sbTargetVol = $safeVol;
-            var __sbFocusRetryCount = 0;
-            var __sbFocusWindowStart = 0;
-            var __sbFallbackSent = false;
-
-            function applyVolState(p, vol) {
-              if (!p) return;
-              try {
-                if (vol <= 0) {
-                  if (p.mute) p.mute();
-                  if (p.setVolume) p.setVolume(0);
-                } else {
-                  if (p.unMute) p.unMute();
-                  if (p.setVolume) p.setVolume(vol);
-                }
-              } catch(e) {}
-            }
-
-            function onYouTubeIframeAPIReady() {
-              player = new YT.Player('player', {
-                videoId: '$videoId',
-                host: '$hostOrigin',
-                playerVars: {
-                  'autoplay': $autoFlag,
-                  'playsinline': 1,
-                  'controls': 1,
-                  'rel': 0,
-                  'modestbranding': 1,
-                  'enablejsapi': 1,
-                  'origin': '$hostOrigin'
-                },
-                events: {
-                  'onReady': function(event) {
-                    applyVolState(event.target, __sbTargetVol);
-                    if (__sbDesiredPlaying && event.target.playVideo) {
-                      event.target.playVideo();
-                    }
-                    if (window.SoundBoxYtBridge && window.SoundBoxYtBridge.onPlayerReady) {
-                      window.SoundBoxYtBridge.onPlayerReady();
-                    }
-                  },
-                  'onStateChange': function(event) {
-                    if (typeof YT !== 'undefined' && YT.PlayerState) {
-                      if (event.data === YT.PlayerState.PLAYING) {
-                        __sbFocusRetryCount = 0;
-                      } else if (event.data === YT.PlayerState.PAUSED && __sbDesiredPlaying) {
-                        var now = Date.now();
-                        if (now - __sbFocusWindowStart > 3000) {
-                          __sbFocusWindowStart = now;
-                          __sbFocusRetryCount = 0;
-                        }
-                        if (__sbFocusRetryCount < 10) {
-                          __sbFocusRetryCount++;
-                          setTimeout(function() {
-                            if (__sbDesiredPlaying && player && player.playVideo) {
-                              player.playVideo();
-                            }
-                          }, 150);
-                        }
-                      }
-                    }
-                  },
-                  'onError': function(event) {
-                    if (!__sbFallbackSent && window.SoundBoxYtBridge && window.SoundBoxYtBridge.onPlayerError) {
-                      __sbFallbackSent = true;
-                      window.SoundBoxYtBridge.onPlayerError(event.data || 150);
-                    }
-                  }
-                }
-              });
-            }
-
-            function setDeckVolume(vol) {
-              __sbTargetVol = Math.max(0, Math.min(100, vol));
-              applyVolState(player, __sbTargetVol);
-              var v = document.querySelector('video');
-              if (v) {
-                try {
-                  v.volume = __sbTargetVol / 100.0;
-                  v.muted = (__sbTargetVol <= 0);
-                } catch(e) {}
-              }
-            }
-
-            function playDeckVideo() {
-              __sbDesiredPlaying = true;
-              if (player && player.playVideo) {
-                try { player.playVideo(); } catch(e) {}
-              }
-              var v = document.querySelector('video');
-              if (v) {
-                try { var pr = v.play(); if (pr && pr.catch) pr.catch(function(){}); } catch(e) {}
-              }
-            }
-
-            function pauseDeckVideo() {
-              __sbDesiredPlaying = false;
-              if (player && player.pauseVideo) {
-                try { player.pauseVideo(); } catch(e) {}
-              }
-              var v = document.querySelector('video');
-              if (v) {
-                try { v.pause(); } catch(e) {}
-              }
-            }
-          </script>
-        </body>
-        </html>
-    """.trimIndent()
-}
+internal fun buildMobileWatchUrl(videoId: String): String =
+    "https://m.youtube.com/watch?v=${videoId.trim()}"
 
 internal fun buildDeckYouTubeControlJs(
     play: Boolean,
-    volumePercent: Int
+    volumePercent: Int,
+    playbackRate: Float = 1.0f
 ): String {
     val safeVol = volumePercent.coerceIn(0, 100)
-    val playCall = if (play) "playDeckVideo()" else "pauseDeckVideo()"
+    val safeRate = String.format(Locale.US, "%.3f", playbackRate.coerceIn(0.5f, 2.0f))
+    val playCall = if (play) "window.playDeckVideo();" else "window.pauseDeckVideo();"
     return """
         (function() {
-          if (typeof setDeckVolume === 'function') setDeckVolume($safeVol);
-          if (typeof $playCall.replace('()','') === 'function') $playCall;
+          if (typeof window.setDeckVolume === 'function') window.setDeckVolume($safeVol);
+          if (typeof window.setDeckPlaybackRate === 'function') window.setDeckPlaybackRate($safeRate);
+          if (typeof window.${if (play) "playDeckVideo" else "pauseDeckVideo"} === 'function') $playCall
         })();
     """.trimIndent()
 }
 
-internal fun buildMobileWatchViewportJs(
+internal fun buildMobileWatchBridgeJs(
     initialVolume: Int,
+    initialPlaybackRate: Float = 1.0f,
     desiredPlaying: Boolean
 ): String {
     val safeVol = initialVolume.coerceIn(0, 100)
+    val safeRate = String.format(Locale.US, "%.3f", initialPlaybackRate.coerceIn(0.5f, 2.0f))
     return """
         (function() {
           try {
             var styleId = '__sb_mobile_crop_style';
-            if (!document.getElementById(styleId)) {
-              var st = document.createElement('style');
-              st.id = styleId;
-              st.textContent = 'ytm-mobile-topbar-renderer, ytm-item-section-renderer, .related-chips-slot-wrapper, ytm-engagement-panel-section-list-renderer { display: none !important; } body, html { background: #000 !important; overflow: hidden !important; } .html5-video-player, #player-container-id, #movie_player, video { position: fixed !important; top: 0 !important; left: 0 !important; width: 100vw !important; height: 100vh !important; z-index: 999999 !important; background: #000 !important; object-fit: cover !important; }';
-              document.head.appendChild(st);
+            function injectStyle() {
+              if (!document.getElementById(styleId) && document.head) {
+                var st = document.createElement('style');
+                st.id = styleId;
+                st.textContent = 'ytm-mobile-topbar-renderer, ytm-item-section-renderer, .related-chips-slot-wrapper, ytm-engagement-panel-section-list-renderer, ytm-autonav-bar, .mobile-topbar-header, #header-bar, ytm-pivot-bar-renderer, ytm-mealbar-promo-renderer, ytm-consent-bump-v2-lightbox, .ytp-chrome-top, .ytp-chrome-bottom { display: none !important; opacity: 0 !important; pointer-events: none !important; } body, html { background: #000 !important; overflow: hidden !important; margin: 0 !important; padding: 0 !important; } .html5-video-player, #player-container-id, #movie_player, video { position: fixed !important; top: 0 !important; left: 0 !important; width: 100vw !important; height: 100vh !important; max-width: 100vw !important; max-height: 100vh !important; z-index: 999999 !important; background: #000 !important; object-fit: cover !important; }';
+                document.head.appendChild(st);
+              }
             }
+            injectStyle();
+
             window.__sbDesiredPlaying = ${if (desiredPlaying) "true" else "false"};
             window.__sbTargetVol = $safeVol;
+            window.__sbTargetRate = $safeRate;
+
+            function applyStateToVideo(v) {
+              if (!v) return;
+              try {
+                var targetVol = Math.max(0, Math.min(1, window.__sbTargetVol / 100.0));
+                if (Math.abs(v.volume - targetVol) > 0.01) v.volume = targetVol;
+                var wantMute = (window.__sbTargetVol <= 0);
+                if (v.muted !== wantMute) v.muted = wantMute;
+                if (Math.abs(v.playbackRate - window.__sbTargetRate) > 0.01) {
+                  v.playbackRate = window.__sbTargetRate;
+                }
+              } catch(e) {}
+            }
+
+            function dismissOverlays() {
+              var selectors = [
+                '.ytp-unmute',
+                '.ytm-mute-button',
+                '.ytp-large-play-button',
+                'button[aria-label*="Unmute" i]',
+                'button[aria-label*="Tap to unmute" i]',
+                'button[aria-label="Play"]'
+              ];
+              for (var i = 0; i < selectors.length; i++) {
+                var btn = document.querySelector(selectors[i]);
+                if (btn && btn.offsetParent !== null) {
+                  try { btn.click(); } catch(e) {}
+                }
+              }
+            }
+
             window.setDeckVolume = function(vol) {
               window.__sbTargetVol = Math.max(0, Math.min(100, vol));
+              applyStateToVideo(document.querySelector('video'));
+            };
+
+            window.setDeckPlaybackRate = function(rate) {
+              window.__sbTargetRate = Math.max(0.5, Math.min(2.0, rate));
+              applyStateToVideo(document.querySelector('video'));
+            };
+
+            window.seekDeckVideo = function(sec) {
               var v = document.querySelector('video');
-              if (v) {
-                v.volume = window.__sbTargetVol / 100.0;
-                v.muted = (window.__sbTargetVol <= 0);
+              if (v && isFinite(sec)) {
+                try { v.currentTime = Math.max(0, sec); } catch(e) {}
               }
             };
+
             window.playDeckVideo = function() {
               window.__sbDesiredPlaying = true;
+              dismissOverlays();
               var v = document.querySelector('video');
-              if (v) { var pr = v.play(); if (pr && pr.catch) pr.catch(function(){}); }
+              if (v) {
+                applyStateToVideo(v);
+                try {
+                  var pr = v.play();
+                  if (pr && pr.catch) pr.catch(function(){});
+                } catch(e) {}
+              }
             };
+
             window.pauseDeckVideo = function() {
               window.__sbDesiredPlaying = false;
               var v = document.querySelector('video');
-              if (v) { v.pause(); }
+              if (v) {
+                try { v.pause(); } catch(e) {}
+              }
             };
-            var v = document.querySelector('video');
-            if (v && !v.__sbHooked) {
-              v.__sbHooked = true;
-              v.addEventListener('pause', function() {
-                if (window.__sbDesiredPlaying) {
-                  setTimeout(function() {
-                    if (window.__sbDesiredPlaying) {
-                      var pr = v.play();
-                      if (pr && pr.catch) pr.catch(function(){});
-                    }
-                  }, 150);
-                }
-              });
+
+            function hookVideo() {
+              injectStyle();
+              var v = document.querySelector('video');
+              if (!v) return;
+              if (!v.__sbHooked) {
+                v.__sbHooked = true;
+                v.addEventListener('pause', function() {
+                  if (window.__sbDesiredPlaying && !v.ended) {
+                    setTimeout(function() {
+                      if (window.__sbDesiredPlaying && v.paused && !v.ended) {
+                        var pr = v.play();
+                        if (pr && pr.catch) pr.catch(function(){});
+                      }
+                    }, 120);
+                  }
+                });
+              }
+              applyStateToVideo(v);
             }
-            window.setDeckVolume(window.__sbTargetVol);
+
+            if (!window.__sbObserverInstalled && document.documentElement) {
+              window.__sbObserverInstalled = true;
+              var obs = new MutationObserver(function() { hookVideo(); });
+              obs.observe(document.documentElement, { childList: true, subtree: true });
+            }
+
+            if (!window.__sbSyncInterval) {
+              window.__sbSyncInterval = setInterval(function() {
+                hookVideo();
+                var v = document.querySelector('video');
+                if (v) {
+                  if (window.__sbDesiredPlaying) {
+                    dismissOverlays();
+                    if (v.paused && !v.ended) {
+                      try {
+                        var pr = v.play();
+                        if (pr && pr.catch) pr.catch(function(){});
+                      } catch(e) {}
+                    }
+                  } else if (!v.paused) {
+                    try { v.pause(); } catch(e) {}
+                  }
+                  if (window.SoundBoxYtBridge && window.SoundBoxYtBridge.onTelemetry) {
+                    var posMs = Math.round((v.currentTime || 0) * 1000);
+                    var durMs = Math.round((isFinite(v.duration) ? v.duration : 0) * 1000);
+                    var isPlaying = !v.paused && !v.ended;
+                    window.SoundBoxYtBridge.onTelemetry(posMs, durMs, isPlaying);
+                  }
+                }
+              }, 150);
+            }
+
+            hookVideo();
             if (window.__sbDesiredPlaying) window.playDeckVideo();
           } catch(e) {}
         })();

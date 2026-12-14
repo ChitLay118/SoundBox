@@ -173,4 +173,5 @@
     <string name="video_empty_local">No device videos listed. Tap Browse Video to pick from your gallery.</string>
     <string name="video_youtube_empty">Search YouTube or tap a category chip above, or paste a youtube.com / youtu.be link.</string>
     <string name="video_youtube_play_link">Play Pasted YouTube Link</string>
+    <string name="connecting_youtube_stream">Connecting HD stream…</string>
 </resources>

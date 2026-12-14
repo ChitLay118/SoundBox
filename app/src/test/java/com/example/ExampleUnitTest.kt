@@ -9,6 +9,7 @@ import com.example.data.RemoteConfigRepository
 import com.example.data.SavedScreenRepository
 import com.example.data.TrackDownloader
 import com.example.data.YouTubeSearchRepository
+import com.example.data.YouTubeStreamResolver
 import com.example.model.DeckId
 import com.example.model.DeckMediaMode
 import com.example.model.DeckUiState
@@ -22,13 +23,14 @@ import com.example.model.MasterDspState
 import com.example.model.MixerSkin
 import com.example.model.MixerUiState
 import com.example.model.PadAction
+import com.example.model.YouTubePlaybackTier
 import com.example.model.buildSeededWaveformShape
 import com.example.model.formatFileSize
 import com.example.model.formatTimeMs
 import com.example.ui.components.ScreenZoomMath
 import com.example.ui.components.buildDeckYouTubeControlJs
-import com.example.ui.components.buildEmbeddedYouTubeHtml
-import com.example.ui.components.buildMobileWatchViewportJs
+import com.example.ui.components.buildMobileWatchBridgeJs
+import com.example.ui.components.buildMobileWatchUrl
 import com.example.update.UpdateDownloadService
 import com.example.viewmodel.MixerViewModel
 import org.junit.Assert.assertEquals
@@ -315,36 +317,29 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun embeddedDeckVideoHelpers_buildHtmlControlCrossfaderAndViewportState() {
+    fun embeddedDeckVideoHelpers_buildMobileWatchBridgeAndCrossfaderGain() {
         assertEquals(FloatingVideoSize.MEDIUM, FloatingVideoSize.SMALL.next())
         assertEquals(FloatingVideoSize.LARGE, FloatingVideoSize.MEDIUM.next())
         assertEquals(FloatingVideoSize.SMALL, FloatingVideoSize.LARGE.next())
 
-        val htmlStandard = buildEmbeddedYouTubeHtml(
-            videoId = "dQw4w9WgXcQ",
-            useNoCookie = false,
-            initialVolume = 75,
-            initialPlaying = true
-        )
-        assertTrue(htmlStandard.contains("videoId: 'dQw4w9WgXcQ'"))
-        assertTrue(htmlStandard.contains("https://www.youtube.com"))
-        assertTrue(htmlStandard.contains("SoundBoxYtBridge"))
-        assertTrue(htmlStandard.contains("pauseDeckVideo"))
+        val watchUrl = buildMobileWatchUrl("dQw4w9WgXcQ")
+        assertEquals("https://m.youtube.com/watch?v=dQw4w9WgXcQ", watchUrl)
+        assertFalse(watchUrl.contains("/embed/"))
 
-        val htmlNoCookie = buildEmbeddedYouTubeHtml(
-            videoId = "dQw4w9WgXcQ",
-            useNoCookie = true,
-            initialVolume = 50,
-            initialPlaying = false
-        )
-        assertTrue(htmlNoCookie.contains("https://www.youtube-nocookie.com"))
-
-        val ctrlJs = buildDeckYouTubeControlJs(play = false, volumePercent = 140)
+        val ctrlJs = buildDeckYouTubeControlJs(play = false, volumePercent = 140, playbackRate = 1.12f)
         assertTrue(ctrlJs.contains("setDeckVolume(100)"))
+        assertTrue(ctrlJs.contains("setDeckPlaybackRate(1.120)"))
         assertTrue(ctrlJs.contains("pauseDeckVideo()"))
 
-        val mobileJs = buildMobileWatchViewportJs(initialVolume = 50, desiredPlaying = true)
+        val mobileJs = buildMobileWatchBridgeJs(
+            initialVolume = 50,
+            initialPlaybackRate = 1.08f,
+            desiredPlaying = true
+        )
         assertTrue(mobileJs.contains("setDeckVolume"))
+        assertTrue(mobileJs.contains("setDeckPlaybackRate"))
+        assertTrue(mobileJs.contains("seekDeckVideo"))
+        assertTrue(mobileJs.contains("SoundBoxYtBridge.onTelemetry"))
         assertTrue(mobileJs.contains("playDeckVideo"))
 
         val fullLeftDeckA = DualDeckAudioEngine.computeEffectiveDeckGain(
@@ -364,14 +359,110 @@ class ExampleUnitTest {
         assertTrue(fullLeftDeckA > 0.7f)
         assertEquals(0f, fullLeftDeckB, 0.0001f)
 
+        val exoVideoState = DeckVideoState(
+            title = "Test",
+            youtubeVideoId = "dQw4w9WgXcQ",
+            playbackTier = YouTubePlaybackTier.EXO_STREAM
+        )
+        assertTrue(exoVideoState.isUsingExoPlayer)
+        assertFalse(exoVideoState.copy(playbackTier = YouTubePlaybackTier.MOBILE_WEB).isUsingExoPlayer)
+
         val videoDeckVisible = DeckUiState(
             deckId = DeckId.A,
             mediaMode = DeckMediaMode.YOUTUBE_VIDEO,
-            videoState = DeckVideoState(title = "Test", youtubeVideoId = "dQw4w9WgXcQ"),
+            videoState = exoVideoState,
             isVideoViewportVisible = true
         )
         assertTrue(videoDeckVisible.showEmbeddedVideo)
         assertFalse(videoDeckVisible.copy(isVideoViewportVisible = false).showEmbeddedVideo)
         assertFalse(videoDeckVisible.copy(mediaMode = DeckMediaMode.AUDIO).showEmbeddedVideo)
+    }
+
+    @Test
+    fun youtubeStreamResolver_prefersMuxedMp4ThenPairsAdaptiveStreams() {
+        assertEquals(720, YouTubeStreamResolver.parseHeightFromLabel("720p60"))
+        assertEquals(360, YouTubeStreamResolver.parseHeightFromLabel("360p"))
+        assertEquals(0, YouTubeStreamResolver.parseHeightFromLabel("audio"))
+
+        val muxedPick = YouTubeStreamResolver.selectBestStreams(
+            videoId = "dQw4w9WgXcQ",
+            videoCandidates = listOf(
+                YouTubeStreamResolver.Companion.StreamCandidate(
+                    url = "https://cdn.example/video_1080_adaptive.mp4",
+                    mimeType = "video/mp4",
+                    bitrate = 2_500_000,
+                    height = 1080,
+                    videoOnly = true,
+                    quality = "1080p"
+                ),
+                YouTubeStreamResolver.Companion.StreamCandidate(
+                    url = "https://cdn.example/video_720_muxed.mp4",
+                    mimeType = "video/mp4",
+                    bitrate = 1_200_000,
+                    height = 720,
+                    videoOnly = false,
+                    quality = "720p"
+                ),
+                YouTubeStreamResolver.Companion.StreamCandidate(
+                    url = "https://cdn.example/video_360_muxed.webm",
+                    mimeType = "video/webm",
+                    bitrate = 500_000,
+                    height = 360,
+                    videoOnly = false,
+                    quality = "360p"
+                )
+            ),
+            audioCandidates = listOf(
+                YouTubeStreamResolver.Companion.StreamCandidate(
+                    url = "https://cdn.example/audio.m4a",
+                    mimeType = "audio/mp4",
+                    bitrate = 128_000,
+                    height = 0,
+                    videoOnly = true,
+                    quality = "128k"
+                )
+            ),
+            durationMs = 212_000L,
+            sourceMirror = "https://pipedapi.kavin.rocks"
+        )
+        assertEquals("https://cdn.example/video_720_muxed.mp4", muxedPick?.videoUrl)
+        assertNull(muxedPick?.audioUrl)
+        assertEquals(212_000L, muxedPick?.durationMs)
+
+        val adaptivePick = YouTubeStreamResolver.selectBestStreams(
+            videoId = "dQw4w9WgXcQ",
+            videoCandidates = listOf(
+                YouTubeStreamResolver.Companion.StreamCandidate(
+                    url = "https://cdn.example/video_720_only.mp4",
+                    mimeType = "video/mp4",
+                    bitrate = 1_500_000,
+                    height = 720,
+                    videoOnly = true,
+                    quality = "720p"
+                )
+            ),
+            audioCandidates = listOf(
+                YouTubeStreamResolver.Companion.StreamCandidate(
+                    url = "https://cdn.example/audio_opus.webm",
+                    mimeType = "audio/webm",
+                    bitrate = 160_000,
+                    height = 0,
+                    videoOnly = true,
+                    quality = "160k"
+                ),
+                YouTubeStreamResolver.Companion.StreamCandidate(
+                    url = "https://cdn.example/audio_m4a.mp4",
+                    mimeType = "audio/mp4",
+                    bitrate = 128_000,
+                    height = 0,
+                    videoOnly = true,
+                    quality = "128k"
+                )
+            ),
+            durationMs = 180_000L,
+            sourceMirror = "https://iv.ggtyler.dev"
+        )
+        assertEquals("https://cdn.example/video_720_only.mp4", adaptivePick?.videoUrl)
+        assertEquals("https://cdn.example/audio_m4a.mp4", adaptivePick?.audioUrl)
     }
 }
