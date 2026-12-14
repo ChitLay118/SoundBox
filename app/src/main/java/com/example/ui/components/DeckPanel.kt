@@ -24,12 +24,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -58,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.media3.exoplayer.ExoPlayer
 import com.example.R
 import com.example.model.DeckId
 import com.example.model.DeckUiState
@@ -89,9 +93,12 @@ import kotlin.math.roundToInt
 @Composable
 fun DeckPanel(
     deck: DeckUiState,
+    exoPlayer: ExoPlayer,
     libraryCount: Int,
     effectiveBpm: Float,
     onOpenTrackPicker: () -> Unit,
+    onOpenVideoPicker: () -> Unit,
+    onToggleVideoViewport: () -> Unit,
     onSwipeTrack: (Int) -> Unit,
     onSeekFraction: (Float) -> Unit,
     onScratchStart: () -> Unit,
@@ -133,6 +140,8 @@ fun DeckPanel(
             title = deck.track?.title,
             isRemoteTrack = deck.track?.isRemote == true,
             isDownloadedOffline = deck.track?.isDownloadedOffline == true,
+            hasVideoLoaded = deck.hasVideoLoaded,
+            isVideoViewportVisible = deck.showEmbeddedVideo,
             trackIndex = deck.trackIndex,
             libraryCount = libraryCount,
             positionMs = deck.positionMs,
@@ -140,6 +149,8 @@ fun DeckPanel(
             accent = accent,
             deckTag = deckTag,
             onTapHeader = onOpenTrackPicker,
+            onOpenVideoPicker = onOpenVideoPicker,
+            onToggleVideoViewport = onToggleVideoViewport,
             onSwipeTrack = onSwipeTrack
         )
 
@@ -197,20 +208,31 @@ fun DeckPanel(
                         .fillMaxHeight(),
                     contentAlignment = Alignment.Center
                 ) {
-                    VinylTurntable(
-                        deckId = deck.deckId,
-                        isPlaying = deck.isPlaying,
-                        isScratching = deck.isScratching,
-                        progressFraction = deck.progressFraction,
-                        effectiveBpm = effectiveBpm,
-                        accentColor = accent,
-                        onScratchStart = onScratchStart,
-                        onScratchDelta = onScratchDelta,
-                        onScratchEnd = onScratchEnd,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag("${deckTag}_turntable")
-                    )
+                    if (deck.showEmbeddedVideo) {
+                        EmbeddedDeckVideoPlayer(
+                            deck = deck,
+                            exoPlayer = exoPlayer,
+                            onOpenVideoPicker = onOpenVideoPicker,
+                            onSwitchToAudioMode = onToggleVideoViewport,
+                            onTogglePlayPause = onTogglePlayPause,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        VinylTurntable(
+                            deckId = deck.deckId,
+                            isPlaying = deck.isPlaying,
+                            isScratching = deck.isScratching,
+                            progressFraction = deck.progressFraction,
+                            effectiveBpm = effectiveBpm,
+                            accentColor = accent,
+                            onScratchStart = onScratchStart,
+                            onScratchDelta = onScratchDelta,
+                            onScratchEnd = onScratchEnd,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("${deckTag}_turntable")
+                        )
+                    }
                 }
             } else {
                 Box(
@@ -219,20 +241,31 @@ fun DeckPanel(
                         .fillMaxHeight(),
                     contentAlignment = Alignment.Center
                 ) {
-                    VinylTurntable(
-                        deckId = deck.deckId,
-                        isPlaying = deck.isPlaying,
-                        isScratching = deck.isScratching,
-                        progressFraction = deck.progressFraction,
-                        effectiveBpm = effectiveBpm,
-                        accentColor = accent,
-                        onScratchStart = onScratchStart,
-                        onScratchDelta = onScratchDelta,
-                        onScratchEnd = onScratchEnd,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag("${deckTag}_turntable")
-                    )
+                    if (deck.showEmbeddedVideo) {
+                        EmbeddedDeckVideoPlayer(
+                            deck = deck,
+                            exoPlayer = exoPlayer,
+                            onOpenVideoPicker = onOpenVideoPicker,
+                            onSwitchToAudioMode = onToggleVideoViewport,
+                            onTogglePlayPause = onTogglePlayPause,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        VinylTurntable(
+                            deckId = deck.deckId,
+                            isPlaying = deck.isPlaying,
+                            isScratching = deck.isScratching,
+                            progressFraction = deck.progressFraction,
+                            effectiveBpm = effectiveBpm,
+                            accentColor = accent,
+                            onScratchStart = onScratchStart,
+                            onScratchDelta = onScratchDelta,
+                            onScratchEnd = onScratchEnd,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("${deckTag}_turntable")
+                        )
+                    }
                 }
                 XyFxPad(
                     x = deck.xyX,
@@ -276,6 +309,8 @@ private fun SwipeableTrackHeader(
     title: String?,
     isRemoteTrack: Boolean,
     isDownloadedOffline: Boolean,
+    hasVideoLoaded: Boolean,
+    isVideoViewportVisible: Boolean,
     trackIndex: Int,
     libraryCount: Int,
     positionMs: Long,
@@ -283,6 +318,8 @@ private fun SwipeableTrackHeader(
     accent: Color,
     deckTag: String,
     onTapHeader: () -> Unit,
+    onOpenVideoPicker: () -> Unit,
+    onToggleVideoViewport: () -> Unit,
     onSwipeTrack: (Int) -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
@@ -436,13 +473,70 @@ private fun SwipeableTrackHeader(
                 }
             }
 
-            if (trackIndex >= 0 && libraryCount > 1) {
+            if (trackIndex >= 0 && libraryCount > 1 && !hasVideoLoaded) {
                 Text(
                     text = "${trackIndex + 1}/$libraryCount",
                     color = TextMuted,
                     fontFamily = MonoFontFamily,
                     fontSize = 8.5.sp,
                     maxLines = 1
+                )
+            }
+
+            if (hasVideoLoaded) {
+                Box(
+                    modifier = Modifier
+                        .height(21.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(if (isVideoViewportVisible) accent.copy(alpha = 0.24f) else ConsoleControlSurface)
+                        .border(0.8.dp, accent.copy(alpha = 0.75f), RoundedCornerShape(4.dp))
+                        .clickable(onClick = onToggleVideoViewport)
+                        .padding(horizontal = 4.dp)
+                        .testTag("${deckTag}_header_mode_toggle"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isVideoViewportVisible) Icons.Filled.Audiotrack else Icons.Filled.Videocam,
+                            contentDescription = stringResource(
+                                if (isVideoViewportVisible) R.string.switch_to_audio_mode_desc
+                                else R.string.switch_to_video_view_desc
+                            ),
+                            tint = accent,
+                            modifier = Modifier.size(10.dp)
+                        )
+                        Text(
+                            text = stringResource(
+                                if (isVideoViewportVisible) R.string.audio_mode_short
+                                else R.string.video_mode_short
+                            ),
+                            color = TextPrimary,
+                            fontFamily = DisplayFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 7.sp
+                        )
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(21.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(if (hasVideoLoaded) accent.copy(alpha = 0.16f) else ConsoleControlSurface)
+                    .border(0.8.dp, if (hasVideoLoaded) accent else ConsoleBorder, RoundedCornerShape(4.dp))
+                    .clickable(onClick = onOpenVideoPicker)
+                    .testTag("${deckTag}_header_video_button"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.OndemandVideo,
+                    contentDescription = stringResource(R.string.pick_video_youtube_desc),
+                    tint = if (hasVideoLoaded) accent else TextSecondary,
+                    modifier = Modifier.size(12.dp)
                 )
             }
 

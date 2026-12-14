@@ -141,8 +141,17 @@ data class DeckUiState(
     val lowCut: Float = 0f,
     val highCut: Float = 1f,
     val sweepKnob: Float = 0.5f,
-    val subBassLevel: Float = 0.5f
+    val subBassLevel: Float = 0.5f,
+    val mediaMode: DeckMediaMode = DeckMediaMode.AUDIO,
+    val videoState: DeckVideoState? = null,
+    val isVideoViewportVisible: Boolean = true
 ) {
+    val hasVideoLoaded: Boolean
+        get() = videoState != null
+
+    val showEmbeddedVideo: Boolean
+        get() = mediaMode != DeckMediaMode.AUDIO && videoState != null && isVideoViewportVisible
+
     val progressFraction: Float
         get() = if (durationMs > 0L) {
             (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
@@ -171,6 +180,7 @@ data class MixerUiState(
     val catalogError: String? = null,
     val downloadStates: Map<Long, TrackDownloadStatus> = emptyMap(),
     val selectedLibraryTab: MusicSourceTab = MusicSourceTab.PHONE_MUSIC,
+    val selectedPickerTab: MediaPickerTab = MediaPickerTab.PHONE_MUSIC,
     val savedScreens: List<SavedScreenItem> = emptyList(),
     val activeScreen: SavedScreenItem? = null,
     val activeScreenHtml: String? = null,
@@ -182,7 +192,16 @@ data class MixerUiState(
     val showPermissionDialog: Boolean = false,
     val permissions: PermissionState = PermissionState(),
     val masterDsp: MasterDspState = MasterDspState(),
-    val statusMessage: String? = null
+    val statusMessage: String? = null,
+    val showVideoPicker: Boolean = false,
+    val selectedVideoTab: VideoSourceTab = VideoSourceTab.PHONE_VIDEOS,
+    val localVideos: List<LocalVideoItem> = emptyList(),
+    val isScanningVideos: Boolean = false,
+    val youtubeSearchQuery: String = "",
+    val youtubeResults: List<YouTubeSearchResult> = emptyList(),
+    val isSearchingYouTube: Boolean = false,
+    val youtubeSearchError: String? = null,
+    val floatingVideo: FloatingVideoUiState = FloatingVideoUiState()
 )
 
 val LOOP_BEAT_OPTIONS = listOf(1, 2, 4, 8, 16, 32)

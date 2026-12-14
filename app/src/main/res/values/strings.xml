@@ -149,4 +149,28 @@
     <string name="update_noti_ready_title">SoundBox v%1$s Download ပြီးပါပြီ</string>
     <string name="update_noti_ready_body">App ထဲသို့ ဝင်၍ ယခု Install လုပ်ရန် နှိပ်ပါ</string>
     <string name="update_noti_failed_title">SoundBox Update Download မအောင်မြင်ပါ</string>
+
+    <!-- Embedded Dual-Deck Video & Unified Media Picker -->
+    <string name="media_picker_title">Load Audio or Video · Deck %1$s</string>
+    <string name="tab_online_music">Online Music</string>
+    <string name="pick_video_youtube_desc">Load local video, YouTube, or stream URL</string>
+    <string name="switch_to_audio_mode_desc">Switch to audio turntable view</string>
+    <string name="switch_to_video_view_desc">Switch to embedded video view</string>
+    <string name="audio_mode_short">AUD</string>
+    <string name="video_mode_short">VID</string>
+    <string name="scanning_videos">Scanning device videos…</string>
+    <string name="searching_youtube_status">Searching YouTube…</string>
+    <string name="direct_url_subtitle">Load an MP4, MKV, WEBM, M3U8, or YouTube link directly into Deck %1$s</string>
+    <string name="video_tab_phone">Phone Videos</string>
+    <string name="video_tab_youtube">YouTube Search</string>
+    <string name="video_tab_url">Stream URL</string>
+    <string name="video_browse_gallery">Browse Video</string>
+    <string name="video_search_local_hint">Filter phone videos…</string>
+    <string name="video_search_youtube_hint">Search YouTube songs, DJ mixes, videos…</string>
+    <string name="video_search_button">Search</string>
+    <string name="video_url_hint">https://example.com/stream.m3u8 or .mp4</string>
+    <string name="video_url_play">Play Stream</string>
+    <string name="video_empty_local">No device videos listed. Tap Browse Video to pick from your gallery.</string>
+    <string name="video_youtube_empty">Search YouTube or tap a category chip above, or paste a youtube.com / youtu.be link.</string>
+    <string name="video_youtube_play_link">Play Pasted YouTube Link</string>
 </resources>

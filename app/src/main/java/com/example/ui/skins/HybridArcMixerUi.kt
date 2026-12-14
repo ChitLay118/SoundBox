@@ -33,13 +33,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.DeckId
+import com.example.model.DeckMediaMode
 import com.example.model.DeckUiState
+import com.example.model.MediaPickerTab
 import com.example.model.MixerUiState
 import com.example.model.MusicSourceTab
 import com.example.model.PadAction
 import com.example.model.formatTimeMs
 import com.example.ui.components.CurvedArcCrossfader
 import com.example.ui.components.DualLayerSpectrumWaveform
+import com.example.ui.components.EmbeddedDeckVideoPlayer
 import com.example.ui.components.GlowingNeonJogWheel
 import com.example.ui.components.LedStripFader
 import com.example.ui.components.ProDualVuMeterBlock
@@ -150,7 +153,17 @@ private fun HybridArcDeckPanel(
             accent = accent,
             deckTag = deckTag,
             onTapHeader = { viewModel.setTrackPickerDeck(deck.deckId) },
-            onSwipeTrack = { viewModel.switchTrack(deck.deckId, it) }
+            onSwipeTrack = { viewModel.switchTrack(deck.deckId, it) },
+            hasVideoLoaded = deck.hasVideoLoaded,
+            isVideoViewportVisible = deck.showEmbeddedVideo,
+            onOpenVideoPicker = {
+                viewModel.openDeckMediaPicker(
+                    deck.deckId,
+                    if (deck.mediaMode == DeckMediaMode.YOUTUBE_VIDEO) MediaPickerTab.YOUTUBE_SEARCH
+                    else MediaPickerTab.PHONE_VIDEOS
+                )
+            },
+            onToggleVideoViewport = { viewModel.toggleDeckVideoViewport(deck.deckId) }
         )
 
         val loopStart = if (deck.durationMs > 0L) (deck.loopStartMs.toFloat() / deck.durationMs).coerceIn(0f, 1f) else 0f
@@ -198,35 +211,52 @@ private fun HybridArcDeckPanel(
 
             val innerZone: @Composable (Modifier) -> Unit = { m ->
                 Column(modifier = m, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(
-                        modifier = Modifier.weight(0.56f).fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        GlowingNeonJogWheel(
-                            deckId = deck.deckId,
-                            isPlaying = deck.isPlaying,
-                            isScratching = deck.isScratching,
-                            progressFraction = deck.progressFraction,
-                            effectiveBpm = effectiveBpm,
-                            accentColor = accent,
-                            centerPrimaryText = "${effectiveBpm.roundToInt()}",
-                            centerSecondaryText = formatTimeMs(deck.positionMs),
-                            onScratchStart = { viewModel.onScratchStart(deck.deckId) },
-                            onScratchDelta = { viewModel.onScratchDelta(deck.deckId, it) },
-                            onScratchEnd = { viewModel.onScratchEnd(deck.deckId) },
-                            modifier = Modifier.weight(0.56f).fillMaxHeight()
+                    if (deck.showEmbeddedVideo) {
+                        EmbeddedDeckVideoPlayer(
+                            deck = deck,
+                            exoPlayer = viewModel.exoPlayerFor(deck.deckId),
+                            onOpenVideoPicker = {
+                                viewModel.openDeckMediaPicker(
+                                    deck.deckId,
+                                    if (deck.mediaMode == DeckMediaMode.YOUTUBE_VIDEO) MediaPickerTab.YOUTUBE_SEARCH
+                                    else MediaPickerTab.PHONE_VIDEOS
+                                )
+                            },
+                            onSwitchToAudioMode = { viewModel.toggleDeckVideoViewport(deck.deckId) },
+                            onTogglePlayPause = { viewModel.togglePlayPause(deck.deckId) },
+                            modifier = Modifier.weight(0.56f).fillMaxWidth()
                         )
-                        XyFxPad(
-                            x = deck.xyX,
-                            y = deck.xyY,
-                            selectedFx = deck.selectedFx,
-                            isShiftLocked = deck.isShiftLocked,
-                            accentColor = accent,
-                            deckLabel = deckLabel,
-                            onMove = { x, y -> viewModel.onXyPadMove(deck.deckId, x, y) },
-                            onRelease = { viewModel.onXyPadRelease(deck.deckId) },
-                            modifier = Modifier.weight(0.44f).fillMaxHeight()
-                        )
+                    } else {
+                        Row(
+                            modifier = Modifier.weight(0.56f).fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            GlowingNeonJogWheel(
+                                deckId = deck.deckId,
+                                isPlaying = deck.isPlaying,
+                                isScratching = deck.isScratching,
+                                progressFraction = deck.progressFraction,
+                                effectiveBpm = effectiveBpm,
+                                accentColor = accent,
+                                centerPrimaryText = "${effectiveBpm.roundToInt()}",
+                                centerSecondaryText = formatTimeMs(deck.positionMs),
+                                onScratchStart = { viewModel.onScratchStart(deck.deckId) },
+                                onScratchDelta = { viewModel.onScratchDelta(deck.deckId, it) },
+                                onScratchEnd = { viewModel.onScratchEnd(deck.deckId) },
+                                modifier = Modifier.weight(0.56f).fillMaxHeight()
+                            )
+                            XyFxPad(
+                                x = deck.xyX,
+                                y = deck.xyY,
+                                selectedFx = deck.selectedFx,
+                                isShiftLocked = deck.isShiftLocked,
+                                accentColor = accent,
+                                deckLabel = deckLabel,
+                                onMove = { x, y -> viewModel.onXyPadMove(deck.deckId, x, y) },
+                                onRelease = { viewModel.onXyPadRelease(deck.deckId) },
+                                modifier = Modifier.weight(0.44f).fillMaxHeight()
+                            )
+                        }
                     }
                     Column(
                         modifier = Modifier.weight(0.44f).fillMaxWidth(),

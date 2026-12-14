@@ -33,12 +33,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.DeckId
+import com.example.model.DeckMediaMode
 import com.example.model.DeckUiState
+import com.example.model.MediaPickerTab
 import com.example.model.MixerUiState
 import com.example.model.MusicSourceTab
 import com.example.model.PadAction
 import com.example.model.formatTimeMs
 import com.example.ui.components.CurvedArcCrossfader
+import com.example.ui.components.EmbeddedDeckVideoPlayer
 import com.example.ui.components.GlowingNeonJogWheel
 import com.example.ui.components.GlowingSineWaveBanner
 import com.example.ui.components.LedStripFader
@@ -120,6 +123,16 @@ fun CyberWaveMixerUi(
                     deckTag = "deck_a",
                     onTapHeader = { viewModel.setTrackPickerDeck(DeckId.A) },
                     onSwipeTrack = { viewModel.switchTrack(DeckId.A, it) },
+                    hasVideoLoaded = uiState.deckA.hasVideoLoaded,
+                    isVideoViewportVisible = uiState.deckA.showEmbeddedVideo,
+                    onOpenVideoPicker = {
+                        viewModel.openDeckMediaPicker(
+                            DeckId.A,
+                            if (uiState.deckA.mediaMode == DeckMediaMode.YOUTUBE_VIDEO) MediaPickerTab.YOUTUBE_SEARCH
+                            else MediaPickerTab.PHONE_VIDEOS
+                        )
+                    },
+                    onToggleVideoViewport = { viewModel.toggleDeckVideoViewport(DeckId.A) },
                     modifier = Modifier.weight(1f)
                 )
                 SwipeableSkinTrackHeader(
@@ -135,6 +148,16 @@ fun CyberWaveMixerUi(
                     deckTag = "deck_b",
                     onTapHeader = { viewModel.setTrackPickerDeck(DeckId.B) },
                     onSwipeTrack = { viewModel.switchTrack(DeckId.B, it) },
+                    hasVideoLoaded = uiState.deckB.hasVideoLoaded,
+                    isVideoViewportVisible = uiState.deckB.showEmbeddedVideo,
+                    onOpenVideoPicker = {
+                        viewModel.openDeckMediaPicker(
+                            DeckId.B,
+                            if (uiState.deckB.mediaMode == DeckMediaMode.YOUTUBE_VIDEO) MediaPickerTab.YOUTUBE_SEARCH
+                            else MediaPickerTab.PHONE_VIDEOS
+                        )
+                    },
+                    onToggleVideoViewport = { viewModel.toggleDeckVideoViewport(DeckId.B) },
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -212,25 +235,45 @@ private fun CyberWaveDeckColumn(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val faderWeight = if (deck.showEmbeddedVideo) 0.62f else 0.64f
+            val mediaWeight = if (deck.showEmbeddedVideo) 0.38f else 0.36f
             if (!isDeckA) {
-                GlowingNeonJogWheel(
-                    deckId = deck.deckId,
-                    isPlaying = deck.isPlaying,
-                    isScratching = deck.isScratching,
-                    progressFraction = deck.progressFraction,
-                    effectiveBpm = effectiveBpm,
-                    accentColor = accent,
-                    centerPrimaryText = formatTimeMs(deck.positionMs),
-                    centerSecondaryText = if (deck.isLoopActive) "LOOP ${deck.loopBeats}" else "${effectiveBpm.roundToInt()}",
-                    onScratchStart = { viewModel.onScratchStart(deck.deckId) },
-                    onScratchDelta = { viewModel.onScratchDelta(deck.deckId, it) },
-                    onScratchEnd = { viewModel.onScratchEnd(deck.deckId) },
-                    modifier = Modifier.weight(0.36f).fillMaxHeight()
-                )
+                if (deck.showEmbeddedVideo) {
+                    EmbeddedDeckVideoPlayer(
+                        deck = deck,
+                        exoPlayer = viewModel.exoPlayerFor(deck.deckId),
+                        onOpenVideoPicker = {
+                            viewModel.openDeckMediaPicker(
+                                deck.deckId,
+                                if (deck.mediaMode == DeckMediaMode.YOUTUBE_VIDEO) MediaPickerTab.YOUTUBE_SEARCH
+                                else MediaPickerTab.PHONE_VIDEOS
+                            )
+                        },
+                        onSwitchToAudioMode = { viewModel.toggleDeckVideoViewport(deck.deckId) },
+                        onTogglePlayPause = { viewModel.togglePlayPause(deck.deckId) },
+                        compactOverlay = true,
+                        modifier = Modifier.weight(mediaWeight).fillMaxHeight()
+                    )
+                } else {
+                    GlowingNeonJogWheel(
+                        deckId = deck.deckId,
+                        isPlaying = deck.isPlaying,
+                        isScratching = deck.isScratching,
+                        progressFraction = deck.progressFraction,
+                        effectiveBpm = effectiveBpm,
+                        accentColor = accent,
+                        centerPrimaryText = formatTimeMs(deck.positionMs),
+                        centerSecondaryText = if (deck.isLoopActive) "LOOP ${deck.loopBeats}" else "${effectiveBpm.roundToInt()}",
+                        onScratchStart = { viewModel.onScratchStart(deck.deckId) },
+                        onScratchDelta = { viewModel.onScratchDelta(deck.deckId, it) },
+                        onScratchEnd = { viewModel.onScratchEnd(deck.deckId) },
+                        modifier = Modifier.weight(mediaWeight).fillMaxHeight()
+                    )
+                }
             }
 
             Row(
-                modifier = Modifier.weight(0.64f).fillMaxHeight(),
+                modifier = Modifier.weight(faderWeight).fillMaxHeight(),
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 LedStripFader(deck.gain, 0.7f, { viewModel.setDeckGain(deck.deckId, it) }, accent, "GAIN", null, false, "Gain", Modifier.weight(1f).fillMaxHeight())
@@ -242,20 +285,38 @@ private fun CyberWaveDeckColumn(
             }
 
             if (isDeckA) {
-                GlowingNeonJogWheel(
-                    deckId = deck.deckId,
-                    isPlaying = deck.isPlaying,
-                    isScratching = deck.isScratching,
-                    progressFraction = deck.progressFraction,
-                    effectiveBpm = effectiveBpm,
-                    accentColor = accent,
-                    centerPrimaryText = formatTimeMs(deck.positionMs),
-                    centerSecondaryText = if (deck.isLoopActive) "LOOP ${deck.loopBeats}" else "${effectiveBpm.roundToInt()}",
-                    onScratchStart = { viewModel.onScratchStart(deck.deckId) },
-                    onScratchDelta = { viewModel.onScratchDelta(deck.deckId, it) },
-                    onScratchEnd = { viewModel.onScratchEnd(deck.deckId) },
-                    modifier = Modifier.weight(0.36f).fillMaxHeight()
-                )
+                if (deck.showEmbeddedVideo) {
+                    EmbeddedDeckVideoPlayer(
+                        deck = deck,
+                        exoPlayer = viewModel.exoPlayerFor(deck.deckId),
+                        onOpenVideoPicker = {
+                            viewModel.openDeckMediaPicker(
+                                deck.deckId,
+                                if (deck.mediaMode == DeckMediaMode.YOUTUBE_VIDEO) MediaPickerTab.YOUTUBE_SEARCH
+                                else MediaPickerTab.PHONE_VIDEOS
+                            )
+                        },
+                        onSwitchToAudioMode = { viewModel.toggleDeckVideoViewport(deck.deckId) },
+                        onTogglePlayPause = { viewModel.togglePlayPause(deck.deckId) },
+                        compactOverlay = true,
+                        modifier = Modifier.weight(mediaWeight).fillMaxHeight()
+                    )
+                } else {
+                    GlowingNeonJogWheel(
+                        deckId = deck.deckId,
+                        isPlaying = deck.isPlaying,
+                        isScratching = deck.isScratching,
+                        progressFraction = deck.progressFraction,
+                        effectiveBpm = effectiveBpm,
+                        accentColor = accent,
+                        centerPrimaryText = formatTimeMs(deck.positionMs),
+                        centerSecondaryText = if (deck.isLoopActive) "LOOP ${deck.loopBeats}" else "${effectiveBpm.roundToInt()}",
+                        onScratchStart = { viewModel.onScratchStart(deck.deckId) },
+                        onScratchDelta = { viewModel.onScratchDelta(deck.deckId, it) },
+                        onScratchEnd = { viewModel.onScratchEnd(deck.deckId) },
+                        modifier = Modifier.weight(mediaWeight).fillMaxHeight()
+                    )
+                }
             }
         }
 

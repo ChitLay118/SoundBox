@@ -44,7 +44,10 @@ import com.example.model.MixerUiState
 import com.example.model.MusicSourceTab
 import com.example.model.PadAction
 import com.example.model.formatTimeMs
+import com.example.model.DeckMediaMode
+import com.example.model.MediaPickerTab
 import com.example.ui.components.DualLayerSpectrumWaveform
+import com.example.ui.components.EmbeddedDeckVideoPlayer
 import com.example.ui.components.GlowingNeonJogWheel
 import com.example.ui.components.HorizontalCrossfader
 import com.example.ui.components.LedVuMeter
@@ -156,7 +159,17 @@ private fun NeonJogDeckPanel(
             accent = accent,
             deckTag = deckTag,
             onTapHeader = { viewModel.setTrackPickerDeck(deck.deckId) },
-            onSwipeTrack = { delta -> viewModel.switchTrack(deck.deckId, delta) }
+            onSwipeTrack = { delta -> viewModel.switchTrack(deck.deckId, delta) },
+            hasVideoLoaded = deck.hasVideoLoaded,
+            isVideoViewportVisible = deck.showEmbeddedVideo,
+            onOpenVideoPicker = {
+                viewModel.openDeckMediaPicker(
+                    deck.deckId,
+                    if (deck.mediaMode == DeckMediaMode.YOUTUBE_VIDEO) MediaPickerTab.YOUTUBE_SEARCH
+                    else MediaPickerTab.PHONE_VIDEOS
+                )
+            },
+            onToggleVideoViewport = { viewModel.toggleDeckVideoViewport(deck.deckId) }
         )
 
         val loopStart = if (deck.durationMs > 0L) (deck.loopStartMs.toFloat() / deck.durationMs).coerceIn(0f, 1f) else 0f
@@ -220,20 +233,37 @@ private fun NeonJogDeckPanel(
                         .fillMaxHeight(),
                     contentAlignment = Alignment.Center
                 ) {
-                    GlowingNeonJogWheel(
-                        deckId = deck.deckId,
-                        isPlaying = deck.isPlaying,
-                        isScratching = deck.isScratching,
-                        progressFraction = deck.progressFraction,
-                        effectiveBpm = effectiveBpm,
-                        accentColor = accent,
-                        centerPrimaryText = "${effectiveBpm.roundToInt()} BPM",
-                        centerSecondaryText = formatTimeMs(deck.positionMs),
-                        onScratchStart = { viewModel.onScratchStart(deck.deckId) },
-                        onScratchDelta = { viewModel.onScratchDelta(deck.deckId, it) },
-                        onScratchEnd = { viewModel.onScratchEnd(deck.deckId) },
-                        modifier = Modifier.fillMaxSize()
-                    )
+                    if (deck.showEmbeddedVideo) {
+                        EmbeddedDeckVideoPlayer(
+                            deck = deck,
+                            exoPlayer = viewModel.exoPlayerFor(deck.deckId),
+                            onOpenVideoPicker = {
+                                viewModel.openDeckMediaPicker(
+                                    deck.deckId,
+                                    if (deck.mediaMode == DeckMediaMode.YOUTUBE_VIDEO) MediaPickerTab.YOUTUBE_SEARCH
+                                    else MediaPickerTab.PHONE_VIDEOS
+                                )
+                            },
+                            onSwitchToAudioMode = { viewModel.toggleDeckVideoViewport(deck.deckId) },
+                            onTogglePlayPause = { viewModel.togglePlayPause(deck.deckId) },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        GlowingNeonJogWheel(
+                            deckId = deck.deckId,
+                            isPlaying = deck.isPlaying,
+                            isScratching = deck.isScratching,
+                            progressFraction = deck.progressFraction,
+                            effectiveBpm = effectiveBpm,
+                            accentColor = accent,
+                            centerPrimaryText = "${effectiveBpm.roundToInt()} BPM",
+                            centerSecondaryText = formatTimeMs(deck.positionMs),
+                            onScratchStart = { viewModel.onScratchStart(deck.deckId) },
+                            onScratchDelta = { viewModel.onScratchDelta(deck.deckId, it) },
+                            onScratchEnd = { viewModel.onScratchEnd(deck.deckId) },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
             } else {
                 Box(
@@ -242,20 +272,37 @@ private fun NeonJogDeckPanel(
                         .fillMaxHeight(),
                     contentAlignment = Alignment.Center
                 ) {
-                    GlowingNeonJogWheel(
-                        deckId = deck.deckId,
-                        isPlaying = deck.isPlaying,
-                        isScratching = deck.isScratching,
-                        progressFraction = deck.progressFraction,
-                        effectiveBpm = effectiveBpm,
-                        accentColor = accent,
-                        centerPrimaryText = "${effectiveBpm.roundToInt()} BPM",
-                        centerSecondaryText = formatTimeMs(deck.positionMs),
-                        onScratchStart = { viewModel.onScratchStart(deck.deckId) },
-                        onScratchDelta = { viewModel.onScratchDelta(deck.deckId, it) },
-                        onScratchEnd = { viewModel.onScratchEnd(deck.deckId) },
-                        modifier = Modifier.fillMaxSize()
-                    )
+                    if (deck.showEmbeddedVideo) {
+                        EmbeddedDeckVideoPlayer(
+                            deck = deck,
+                            exoPlayer = viewModel.exoPlayerFor(deck.deckId),
+                            onOpenVideoPicker = {
+                                viewModel.openDeckMediaPicker(
+                                    deck.deckId,
+                                    if (deck.mediaMode == DeckMediaMode.YOUTUBE_VIDEO) MediaPickerTab.YOUTUBE_SEARCH
+                                    else MediaPickerTab.PHONE_VIDEOS
+                                )
+                            },
+                            onSwitchToAudioMode = { viewModel.toggleDeckVideoViewport(deck.deckId) },
+                            onTogglePlayPause = { viewModel.togglePlayPause(deck.deckId) },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        GlowingNeonJogWheel(
+                            deckId = deck.deckId,
+                            isPlaying = deck.isPlaying,
+                            isScratching = deck.isScratching,
+                            progressFraction = deck.progressFraction,
+                            effectiveBpm = effectiveBpm,
+                            accentColor = accent,
+                            centerPrimaryText = "${effectiveBpm.roundToInt()} BPM",
+                            centerSecondaryText = formatTimeMs(deck.positionMs),
+                            onScratchStart = { viewModel.onScratchStart(deck.deckId) },
+                            onScratchDelta = { viewModel.onScratchDelta(deck.deckId, it) },
+                            onScratchEnd = { viewModel.onScratchEnd(deck.deckId) },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
                 NeonPadGrid2x4(
                     pads = pads,

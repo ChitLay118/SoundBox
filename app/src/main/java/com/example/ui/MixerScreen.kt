@@ -35,9 +35,14 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -47,12 +52,17 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.RemoteAppStatus
 import com.example.model.DeckId
+import com.example.model.DeckMediaMode
+import com.example.model.MediaPickerTab
 import com.example.model.MixerSkin
 import com.example.model.MixerUiState
 import com.example.model.MusicSourceTab
 import com.example.ui.components.AnimatedNovanexRgbBadge
 import com.example.ui.components.CenterMixerConsole
 import com.example.ui.components.DeckPanel
+import com.example.ui.components.DualDeckYouTubeHost
+import com.example.ui.components.LocalDualDeckVideoHost
+import com.example.ui.components.LocalIsVideoSuspended
 import com.example.ui.components.ScreenMenuPopup
 import com.example.ui.components.ScreenWebViewOverlay
 import com.example.ui.modals.ContactLinksDialog
@@ -97,6 +107,7 @@ fun MixerScreen(
     viewModel: MixerViewModel,
     onPickHtmlScreen: () -> Unit,
     onPickAudioFile: (DeckId) -> Unit,
+    onPickPhoneVideo: (DeckId) -> Unit,
     onRequestPermissions: () -> Unit,
     onOpenAppSettings: () -> Unit,
     onOpenContactLinks: () -> Unit,
@@ -109,134 +120,196 @@ fun MixerScreen(
     onDismissUpdateDialog: () -> Unit,
     onOpenExternalUrl: (String) -> Unit
 ) {
+    val context = LocalContext.current
+    val videoHost = remember { DualDeckYouTubeHost() }
+    val isVideoSuspended = (uiState.activeScreen != null) || appControlState.isMaintenanceLocked
+    val ytVolA = viewModel.effectiveYoutubeVolume(DeckId.A)
+    val ytVolB = viewModel.effectiveYoutubeVolume(DeckId.B)
+
+    LaunchedEffect(
+        uiState.deckA.mediaMode,
+        uiState.deckA.videoState?.youtubeVideoId,
+        uiState.deckA.isPlaying,
+        ytVolA,
+        isVideoSuspended
+    ) {
+        videoHost.syncDeck(
+            context = context,
+            deck = uiState.deckA,
+            effectiveVolume = ytVolA,
+            isSuspended = isVideoSuspended
+        )
+    }
+
+    LaunchedEffect(
+        uiState.deckB.mediaMode,
+        uiState.deckB.videoState?.youtubeVideoId,
+        uiState.deckB.isPlaying,
+        ytVolB,
+        isVideoSuspended
+    ) {
+        videoHost.syncDeck(
+            context = context,
+            deck = uiState.deckB,
+            effectiveVolume = ytVolB,
+            isSuspended = isVideoSuspended
+        )
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { videoHost.releaseAll() }
+    }
+
     val insetModifier = if (uiState.isFullscreen) {
         Modifier.windowInsetsPadding(WindowInsets.displayCutout)
     } else {
         Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(ConsoleBackground)
-            .then(insetModifier)
+    CompositionLocalProvider(
+        LocalDualDeckVideoHost provides videoHost,
+        LocalIsVideoSuspended provides isVideoSuspended
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Minimal Top Bar: Title + Contact & Update (left), Screen switcher (center), Animated RGB NOVANEX + Master EQ & Fullscreen (right)
-            MinimalTopBar(
-                activeSkin = uiState.activeSkin,
-                savedScreenCount = uiState.savedScreens.size,
-                screenMenuExpanded = uiState.showScreenMenu,
-                isFullscreen = uiState.isFullscreen,
-                isCheckingUpdate = appControlState.isCheckingConfig,
-                updateAvailable = appControlState.updateAvailable,
-                onOpenContactLinks = onOpenContactLinks,
-                onCheckUpdate = onCheckUpdate,
-                onToggleScreenMenu = { viewModel.setScreenMenuVisible(!uiState.showScreenMenu) },
-                screenMenuContent = {
-                    ScreenMenuPopup(
-                        expanded = uiState.showScreenMenu,
-                        activeSkin = uiState.activeSkin,
-                        screens = uiState.savedScreens,
-                        onDismiss = { viewModel.setScreenMenuVisible(false) },
-                        onSelectSkin = { skin -> viewModel.selectMixerSkin(skin) },
-                        onAddScreen = {
-                            viewModel.setScreenMenuVisible(false)
-                            onPickHtmlScreen()
-                        },
-                        onSelectScreen = { viewModel.openScreen(it) },
-                        onDeleteScreen = { viewModel.deleteScreen(it) }
-                    )
-                },
-                onOpenMasterSettings = { viewModel.setMasterSettingsVisible(true) },
-                onToggleFullscreen = { viewModel.toggleFullscreen() }
-            )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(ConsoleBackground)
+                .then(insetModifier)
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Minimal Top Bar: Title + Contact & Update (left), Screen switcher (center), Animated RGB NOVANEX + Master EQ & Fullscreen (right)
+                MinimalTopBar(
+                    activeSkin = uiState.activeSkin,
+                    savedScreenCount = uiState.savedScreens.size,
+                    screenMenuExpanded = uiState.showScreenMenu,
+                    isFullscreen = uiState.isFullscreen,
+                    isCheckingUpdate = appControlState.isCheckingConfig,
+                    updateAvailable = appControlState.updateAvailable,
+                    onOpenContactLinks = onOpenContactLinks,
+                    onCheckUpdate = onCheckUpdate,
+                    onToggleScreenMenu = { viewModel.setScreenMenuVisible(!uiState.showScreenMenu) },
+                    screenMenuContent = {
+                        ScreenMenuPopup(
+                            expanded = uiState.showScreenMenu,
+                            activeSkin = uiState.activeSkin,
+                            screens = uiState.savedScreens,
+                            onDismiss = { viewModel.setScreenMenuVisible(false) },
+                            onSelectSkin = { skin -> viewModel.selectMixerSkin(skin) },
+                            onAddScreen = {
+                                viewModel.setScreenMenuVisible(false)
+                                onPickHtmlScreen()
+                            },
+                            onSelectScreen = { viewModel.openScreen(it) },
+                            onDeleteScreen = { viewModel.deleteScreen(it) }
+                        )
+                    },
+                    onOpenMasterSettings = { viewModel.setMasterSettingsVisible(true) },
+                    onToggleFullscreen = { viewModel.toggleFullscreen() }
+                )
 
-            // Instantaneously switch between all 9 DJ Mixer skins while sharing the live audio engine
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-            ) {
-                when (uiState.activeSkin) {
-                    MixerSkin.CLASSIC_VINYL -> {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            DeckPanel(
-                                deck = uiState.deckA,
-                                libraryCount = if (uiState.deckA.sourceTab == MusicSourceTab.ONLINE_CATALOG &&
-                                    uiState.remoteCatalogTracks.isNotEmpty()
-                                ) uiState.remoteCatalogTracks.size else uiState.localTracks.size,
-                                effectiveBpm = viewModel.effectiveBpmFor(uiState.deckA),
-                                onOpenTrackPicker = { viewModel.setTrackPickerDeck(DeckId.A) },
-                                onSwipeTrack = { delta -> viewModel.switchTrack(DeckId.A, delta) },
-                                onSeekFraction = { viewModel.seekDeckFraction(DeckId.A, it) },
-                                onScratchStart = { viewModel.onScratchStart(DeckId.A) },
-                                onScratchDelta = { viewModel.onScratchDelta(DeckId.A, it) },
-                                onScratchEnd = { viewModel.onScratchEnd(DeckId.A) },
-                                onXyMove = { x, y -> viewModel.onXyPadMove(DeckId.A, x, y) },
-                                onXyRelease = { viewModel.onXyPadRelease(DeckId.A) },
-                                onToggleShiftLock = { viewModel.toggleShiftLock(DeckId.A) },
-                                onSelectFx = { viewModel.selectDeckFx(DeckId.A, it) },
-                                onStepLoopBeats = { viewModel.stepLoopBeats(DeckId.A, it) },
-                                onToggleLoop = { viewModel.toggleLoop(DeckId.A) },
-                                onTogglePlayPause = { viewModel.togglePlayPause(DeckId.A) },
-                                modifier = Modifier.weight(0.365f)
-                            )
+                // Instantaneously switch between all 9 DJ Mixer skins while sharing the live audio & video engines
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) {
+                    when (uiState.activeSkin) {
+                        MixerSkin.CLASSIC_VINYL -> {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                DeckPanel(
+                                    deck = uiState.deckA,
+                                    exoPlayer = viewModel.exoPlayerFor(DeckId.A),
+                                    libraryCount = if (uiState.deckA.sourceTab == MusicSourceTab.ONLINE_CATALOG &&
+                                        uiState.remoteCatalogTracks.isNotEmpty()
+                                    ) uiState.remoteCatalogTracks.size else uiState.localTracks.size,
+                                    effectiveBpm = viewModel.effectiveBpmFor(uiState.deckA),
+                                    onOpenTrackPicker = { viewModel.setTrackPickerDeck(DeckId.A) },
+                                    onOpenVideoPicker = {
+                                        viewModel.openDeckMediaPicker(
+                                            DeckId.A,
+                                            if (uiState.deckA.mediaMode == DeckMediaMode.YOUTUBE_VIDEO) MediaPickerTab.YOUTUBE_SEARCH
+                                            else MediaPickerTab.PHONE_VIDEOS
+                                        )
+                                    },
+                                    onToggleVideoViewport = { viewModel.toggleDeckVideoViewport(DeckId.A) },
+                                    onSwipeTrack = { delta -> viewModel.switchTrack(DeckId.A, delta) },
+                                    onSeekFraction = { viewModel.seekDeckFraction(DeckId.A, it) },
+                                    onScratchStart = { viewModel.onScratchStart(DeckId.A) },
+                                    onScratchDelta = { viewModel.onScratchDelta(DeckId.A, it) },
+                                    onScratchEnd = { viewModel.onScratchEnd(DeckId.A) },
+                                    onXyMove = { x, y -> viewModel.onXyPadMove(DeckId.A, x, y) },
+                                    onXyRelease = { viewModel.onXyPadRelease(DeckId.A) },
+                                    onToggleShiftLock = { viewModel.toggleShiftLock(DeckId.A) },
+                                    onSelectFx = { viewModel.selectDeckFx(DeckId.A, it) },
+                                    onStepLoopBeats = { viewModel.stepLoopBeats(DeckId.A, it) },
+                                    onToggleLoop = { viewModel.toggleLoop(DeckId.A) },
+                                    onTogglePlayPause = { viewModel.togglePlayPause(DeckId.A) },
+                                    modifier = Modifier.weight(0.365f)
+                                )
 
-                            CenterMixerConsole(
-                                deckA = uiState.deckA,
-                                deckB = uiState.deckB,
-                                masterBpm = uiState.masterBpm,
-                                beatStep = uiState.beatStep,
-                                keyLockEnabled = uiState.keyLockEnabled,
-                                crossfader = uiState.crossfader,
-                                onTapTempo = { viewModel.tapTempo() },
-                                onNudgeBpm = { viewModel.nudgeBpm(it) },
-                                onToggleSyncA = { viewModel.toggleSync(DeckId.A) },
-                                onToggleSyncB = { viewModel.toggleSync(DeckId.B) },
-                                onToggleKeyLock = { viewModel.toggleKeyLock() },
-                                onEqHighA = { viewModel.setDeckEqHigh(DeckId.A, it) },
-                                onEqMidA = { viewModel.setDeckEqMid(DeckId.A, it) },
-                                onEqLowA = { viewModel.setDeckEqLow(DeckId.A, it) },
-                                onFilterA = { viewModel.setDeckFilter(DeckId.A, it) },
-                                onEqHighB = { viewModel.setDeckEqHigh(DeckId.B, it) },
-                                onEqMidB = { viewModel.setDeckEqMid(DeckId.B, it) },
-                                onEqLowB = { viewModel.setDeckEqLow(DeckId.B, it) },
-                                onFilterB = { viewModel.setDeckFilter(DeckId.B, it) },
-                                onVolumeA = { viewModel.setDeckVolume(DeckId.A, it) },
-                                onVolumeB = { viewModel.setDeckVolume(DeckId.B, it) },
-                                onCrossfaderChange = { viewModel.setCrossfader(it) },
-                                modifier = Modifier.weight(0.27f)
-                            )
+                                CenterMixerConsole(
+                                    deckA = uiState.deckA,
+                                    deckB = uiState.deckB,
+                                    masterBpm = uiState.masterBpm,
+                                    beatStep = uiState.beatStep,
+                                    keyLockEnabled = uiState.keyLockEnabled,
+                                    crossfader = uiState.crossfader,
+                                    onTapTempo = { viewModel.tapTempo() },
+                                    onNudgeBpm = { viewModel.nudgeBpm(it) },
+                                    onToggleSyncA = { viewModel.toggleSync(DeckId.A) },
+                                    onToggleSyncB = { viewModel.toggleSync(DeckId.B) },
+                                    onToggleKeyLock = { viewModel.toggleKeyLock() },
+                                    onEqHighA = { viewModel.setDeckEqHigh(DeckId.A, it) },
+                                    onEqMidA = { viewModel.setDeckEqMid(DeckId.A, it) },
+                                    onEqLowA = { viewModel.setDeckEqLow(DeckId.A, it) },
+                                    onFilterA = { viewModel.setDeckFilter(DeckId.A, it) },
+                                    onEqHighB = { viewModel.setDeckEqHigh(DeckId.B, it) },
+                                    onEqMidB = { viewModel.setDeckEqMid(DeckId.B, it) },
+                                    onEqLowB = { viewModel.setDeckEqLow(DeckId.B, it) },
+                                    onFilterB = { viewModel.setDeckFilter(DeckId.B, it) },
+                                    onVolumeA = { viewModel.setDeckVolume(DeckId.A, it) },
+                                    onVolumeB = { viewModel.setDeckVolume(DeckId.B, it) },
+                                    onCrossfaderChange = { viewModel.setCrossfader(it) },
+                                    modifier = Modifier.weight(0.27f)
+                                )
 
-                            DeckPanel(
-                                deck = uiState.deckB,
-                                libraryCount = if (uiState.deckB.sourceTab == MusicSourceTab.ONLINE_CATALOG &&
-                                    uiState.remoteCatalogTracks.isNotEmpty()
-                                ) uiState.remoteCatalogTracks.size else uiState.localTracks.size,
-                                effectiveBpm = viewModel.effectiveBpmFor(uiState.deckB),
-                                onOpenTrackPicker = { viewModel.setTrackPickerDeck(DeckId.B) },
-                                onSwipeTrack = { delta -> viewModel.switchTrack(DeckId.B, delta) },
-                                onSeekFraction = { viewModel.seekDeckFraction(DeckId.B, it) },
-                                onScratchStart = { viewModel.onScratchStart(DeckId.B) },
-                                onScratchDelta = { viewModel.onScratchDelta(DeckId.B, it) },
-                                onScratchEnd = { viewModel.onScratchEnd(DeckId.B) },
-                                onXyMove = { x, y -> viewModel.onXyPadMove(DeckId.B, x, y) },
-                                onXyRelease = { viewModel.onXyPadRelease(DeckId.B) },
-                                onToggleShiftLock = { viewModel.toggleShiftLock(DeckId.B) },
-                                onSelectFx = { viewModel.selectDeckFx(DeckId.B, it) },
-                                onStepLoopBeats = { viewModel.stepLoopBeats(DeckId.B, it) },
-                                onToggleLoop = { viewModel.toggleLoop(DeckId.B) },
-                                onTogglePlayPause = { viewModel.togglePlayPause(DeckId.B) },
-                                modifier = Modifier.weight(0.365f)
-                            )
+                                DeckPanel(
+                                    deck = uiState.deckB,
+                                    exoPlayer = viewModel.exoPlayerFor(DeckId.B),
+                                    libraryCount = if (uiState.deckB.sourceTab == MusicSourceTab.ONLINE_CATALOG &&
+                                        uiState.remoteCatalogTracks.isNotEmpty()
+                                    ) uiState.remoteCatalogTracks.size else uiState.localTracks.size,
+                                    effectiveBpm = viewModel.effectiveBpmFor(uiState.deckB),
+                                    onOpenTrackPicker = { viewModel.setTrackPickerDeck(DeckId.B) },
+                                    onOpenVideoPicker = {
+                                        viewModel.openDeckMediaPicker(
+                                            DeckId.B,
+                                            if (uiState.deckB.mediaMode == DeckMediaMode.YOUTUBE_VIDEO) MediaPickerTab.YOUTUBE_SEARCH
+                                            else MediaPickerTab.PHONE_VIDEOS
+                                        )
+                                    },
+                                    onToggleVideoViewport = { viewModel.toggleDeckVideoViewport(DeckId.B) },
+                                    onSwipeTrack = { delta -> viewModel.switchTrack(DeckId.B, delta) },
+                                    onSeekFraction = { viewModel.seekDeckFraction(DeckId.B, it) },
+                                    onScratchStart = { viewModel.onScratchStart(DeckId.B) },
+                                    onScratchDelta = { viewModel.onScratchDelta(DeckId.B, it) },
+                                    onScratchEnd = { viewModel.onScratchEnd(DeckId.B) },
+                                    onXyMove = { x, y -> viewModel.onXyPadMove(DeckId.B, x, y) },
+                                    onXyRelease = { viewModel.onXyPadRelease(DeckId.B) },
+                                    onToggleShiftLock = { viewModel.toggleShiftLock(DeckId.B) },
+                                    onSelectFx = { viewModel.selectDeckFx(DeckId.B, it) },
+                                    onStepLoopBeats = { viewModel.stepLoopBeats(DeckId.B, it) },
+                                    onToggleLoop = { viewModel.toggleLoop(DeckId.B) },
+                                    onTogglePlayPause = { viewModel.togglePlayPause(DeckId.B) },
+                                    modifier = Modifier.weight(0.365f)
+                                )
+                            }
                         }
-                    }
 
                     MixerSkin.NEON_JOG_SPECTRUM -> NeonJogMixerUi(
                         uiState = uiState,
@@ -289,7 +362,7 @@ fun MixerScreen(
             }
         }
 
-        // Dedicated full-overlay HTML Screen Viewer (DJ mixer audio is suspended while open)
+        // Dedicated full-overlay HTML Screen Viewer (DJ mixer audio & embedded videos are suspended while open)
         val activeScreen = uiState.activeScreen
         val activeHtml = uiState.activeScreenHtml
         if (activeScreen != null && activeHtml != null) {
@@ -344,13 +417,14 @@ fun MixerScreen(
             }
         }
     }
+    }
 
-    // Dual music source picker modal (Phone Music + Online Catalog)
+    // Unified Per-Deck Media Picker modal (Phone Music + Online Music + Phone Videos + YouTube Search + Stream URL)
     val pickerDeck = uiState.trackPickerDeck
     if (pickerDeck != null) {
         LocalTrackPickerDialog(
             targetDeck = pickerDeck,
-            selectedTab = uiState.selectedLibraryTab,
+            selectedTab = uiState.selectedPickerTab,
             localTracks = uiState.localTracks,
             isScanningLocal = uiState.isScanningTracks,
             hasAudioPermission = uiState.permissions.hasAudioPermission,
@@ -358,11 +432,21 @@ fun MixerScreen(
             isLoadingCatalog = uiState.isLoadingCatalog,
             catalogError = uiState.catalogError,
             downloadStates = uiState.downloadStates,
+            localVideos = uiState.localVideos,
+            isScanningVideos = uiState.isScanningVideos,
+            youtubeQuery = uiState.youtubeSearchQuery,
+            youtubeResults = uiState.youtubeResults,
+            isSearchingYouTube = uiState.isSearchingYouTube,
+            youtubeSearchError = uiState.youtubeSearchError,
             loadedUriA = uiState.deckA.track?.uriString,
             loadedUriB = uiState.deckB.track?.uriString,
             loadedRemoteIdA = uiState.deckA.track?.remoteCatalogId,
             loadedRemoteIdB = uiState.deckB.track?.remoteCatalogId,
-            onSelectTab = { viewModel.selectLibraryTab(it) },
+            loadedVideoUriA = uiState.deckA.videoState?.uriString,
+            loadedVideoUriB = uiState.deckB.videoState?.uriString,
+            loadedYoutubeIdA = uiState.deckA.videoState?.youtubeVideoId,
+            loadedYoutubeIdB = uiState.deckB.videoState?.youtubeVideoId,
+            onSelectTab = { viewModel.selectPickerTab(it) },
             onSelectLocalForDeck = { deckId, track ->
                 viewModel.loadTrackOnDeck(deckId, track, autoPlay = false)
                 viewModel.setTrackPickerDeck(null)
@@ -372,12 +456,32 @@ fun MixerScreen(
                 viewModel.setTrackPickerDeck(null)
             },
             onDownloadCatalogTrack = { viewModel.downloadCatalogTrack(it) },
+            onSelectVideoForDeck = { deckId, video ->
+                viewModel.playLocalVideoOnDeck(deckId, video)
+            },
+            onSelectYouTubeForDeck = { deckId, ytResult ->
+                viewModel.playYouTubeResultOnDeck(deckId, ytResult)
+            },
+            onPlayYouTubeIdForDeck = { deckId, videoId, titleOverride ->
+                viewModel.playYouTubeVideoIdOnDeck(deckId, videoId, titleOverride)
+            },
+            onPlayStreamUrlForDeck = { deckId, streamUrl ->
+                viewModel.playStreamVideoUrlOnDeck(deckId, streamUrl)
+            },
+            onYouTubeQueryChange = { viewModel.updateYouTubeQuery(it) },
+            onSubmitYouTubeSearch = { query -> viewModel.submitYouTubeSearch(query, pickerDeck) },
             onBrowseAudioFile = { onPickAudioFile(pickerDeck) },
+            onBrowsePhoneVideo = { onPickPhoneVideo(pickerDeck) },
             onRefreshActiveTab = {
-                if (uiState.selectedLibraryTab == MusicSourceTab.ONLINE_CATALOG) {
-                    viewModel.loadOnlineCatalog(forceRefresh = true)
-                } else {
-                    viewModel.refreshLocalLibrary(autoCueEmptyDecks = false)
+                when (uiState.selectedPickerTab) {
+                    MediaPickerTab.ONLINE_MUSIC -> viewModel.loadOnlineCatalog(forceRefresh = true)
+                    MediaPickerTab.PHONE_VIDEOS -> viewModel.refreshLocalVideos()
+                    MediaPickerTab.PHONE_MUSIC -> viewModel.refreshLocalLibrary(autoCueEmptyDecks = false)
+                    MediaPickerTab.YOUTUBE_SEARCH -> {
+                        val q = uiState.youtubeSearchQuery.ifBlank { "Myanmar DJ Remix" }
+                        viewModel.submitYouTubeSearch(q, pickerDeck)
+                    }
+                    MediaPickerTab.DIRECT_URL -> Unit
                 }
             },
             onRequestPermission = onRequestPermissions,

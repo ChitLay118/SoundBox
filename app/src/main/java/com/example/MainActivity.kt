@@ -14,6 +14,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.DisposableEffect
@@ -62,6 +63,7 @@ class MainActivity : ComponentActivity() {
                 val lifecycleOwner = LocalLifecycleOwner.current
                 var hasPromptedStartupPermissions by rememberSaveable { mutableStateOf(false) }
                 var pendingAudioPickDeck by remember { mutableStateOf(DeckId.A) }
+                var pendingVideoPickDeck by remember { mutableStateOf(DeckId.A) }
 
                 val permissionLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -99,6 +101,14 @@ class MainActivity : ComponentActivity() {
                 ) { uri: Uri? ->
                     if (uri != null) {
                         mixerViewModel.importPickedAudioFile(pendingAudioPickDeck, uri)
+                    }
+                }
+
+                val phoneVideoPickerLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.PickVisualMedia()
+                ) { uri: Uri? ->
+                    if (uri != null) {
+                        mixerViewModel.importPickedVideoUri(pendingVideoPickDeck, uri)
                     }
                 }
 
@@ -160,6 +170,12 @@ class MainActivity : ComponentActivity() {
                     onPickAudioFile = { deckId ->
                         pendingAudioPickDeck = deckId
                         audioFilePickerLauncher.launch(arrayOf("audio/*"))
+                    },
+                    onPickPhoneVideo = { deckId ->
+                        pendingVideoPickDeck = deckId
+                        phoneVideoPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                        )
                     },
                     onRequestPermissions = {
                         permissionLauncher.launch(requiredRuntimePermissions())

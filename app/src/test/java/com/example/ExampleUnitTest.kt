@@ -8,8 +8,12 @@ import com.example.data.RemoteAppUpdate
 import com.example.data.RemoteConfigRepository
 import com.example.data.SavedScreenRepository
 import com.example.data.TrackDownloader
+import com.example.data.YouTubeSearchRepository
 import com.example.model.DeckId
+import com.example.model.DeckMediaMode
 import com.example.model.DeckUiState
+import com.example.model.DeckVideoState
+import com.example.model.FloatingVideoSize
 import com.example.model.FxType
 import com.example.model.GRAPHIC_EQ_14_LABELS
 import com.example.model.GRAPHIC_EQ_14_PRESETS
@@ -22,10 +26,14 @@ import com.example.model.buildSeededWaveformShape
 import com.example.model.formatFileSize
 import com.example.model.formatTimeMs
 import com.example.ui.components.ScreenZoomMath
+import com.example.ui.components.buildDeckYouTubeControlJs
+import com.example.ui.components.buildEmbeddedYouTubeHtml
+import com.example.ui.components.buildMobileWatchViewportJs
 import com.example.update.UpdateDownloadService
 import com.example.viewmodel.MixerViewModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.ByteBuffer
@@ -261,5 +269,109 @@ class ExampleUnitTest {
         assertEquals(512 * 4, output.remaining())
         assertTrue(processor.currentPcmRms > 0.1f)
         processor.reset()
+    }
+
+    @Test
+    fun youtubeVideoIdExtraction_parsesAllUrlFormatsAndRejectsQueries() {
+        assertEquals(
+            "dQw4w9WgXcQ",
+            YouTubeSearchRepository.extractYouTubeVideoId("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=12s")
+        )
+        assertEquals(
+            "dQw4w9WgXcQ",
+            YouTubeSearchRepository.extractYouTubeVideoId("https://youtu.be/dQw4w9WgXcQ?si=abc")
+        )
+        assertEquals(
+            "abcDEF12345",
+            YouTubeSearchRepository.extractYouTubeVideoId("https://youtube.com/shorts/abcDEF12345")
+        )
+        assertEquals(
+            "xyz_987-654",
+            YouTubeSearchRepository.extractYouTubeVideoId("https://www.youtube.com/embed/xyz_987-654")
+        )
+        assertNull(YouTubeSearchRepository.extractYouTubeVideoId("Myanmar DJ Remix 2026"))
+        assertNull(YouTubeSearchRepository.extractYouTubeVideoId("https://example.com/live.m3u8"))
+    }
+
+    @Test
+    fun youtubeSearchHelpers_extractInitialDataAndFormatDurations() {
+        val htmlSample = """
+            <html><head><title>YouTube</title></head><body><script>var ytInitialData = {"contents":{"label":"brace } inside string { ok","twoColumnSearchResultsRenderer":{"videoId":"zXcVbN54321"}}};</script><script>var other = 1;</script></body></html>
+        """.trimIndent()
+        val extracted = YouTubeSearchRepository.extractBalancedYtInitialDataJson(htmlSample)
+        assertEquals(
+            """{"contents":{"label":"brace } inside string { ok","twoColumnSearchResultsRenderer":{"videoId":"zXcVbN54321"}}}""",
+            extracted
+        )
+        assertNull(YouTubeSearchRepository.extractBalancedYtInitialDataJson("<html><body>no data</body></html>"))
+
+        assertEquals("LIVE", YouTubeSearchRepository.formatDurationSeconds(0L))
+        assertEquals("03:35", YouTubeSearchRepository.formatDurationSeconds(215L))
+        assertEquals("1:01:01", YouTubeSearchRepository.formatDurationSeconds(3661L))
+        assertEquals(
+            "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+            YouTubeSearchRepository.buildDefaultThumbnailUrl("dQw4w9WgXcQ")
+        )
+    }
+
+    @Test
+    fun embeddedDeckVideoHelpers_buildHtmlControlCrossfaderAndViewportState() {
+        assertEquals(FloatingVideoSize.MEDIUM, FloatingVideoSize.SMALL.next())
+        assertEquals(FloatingVideoSize.LARGE, FloatingVideoSize.MEDIUM.next())
+        assertEquals(FloatingVideoSize.SMALL, FloatingVideoSize.LARGE.next())
+
+        val htmlStandard = buildEmbeddedYouTubeHtml(
+            videoId = "dQw4w9WgXcQ",
+            useNoCookie = false,
+            initialVolume = 75,
+            initialPlaying = true
+        )
+        assertTrue(htmlStandard.contains("videoId: 'dQw4w9WgXcQ'"))
+        assertTrue(htmlStandard.contains("https://www.youtube.com"))
+        assertTrue(htmlStandard.contains("SoundBoxYtBridge"))
+        assertTrue(htmlStandard.contains("pauseDeckVideo"))
+
+        val htmlNoCookie = buildEmbeddedYouTubeHtml(
+            videoId = "dQw4w9WgXcQ",
+            useNoCookie = true,
+            initialVolume = 50,
+            initialPlaying = false
+        )
+        assertTrue(htmlNoCookie.contains("https://www.youtube-nocookie.com"))
+
+        val ctrlJs = buildDeckYouTubeControlJs(play = false, volumePercent = 140)
+        assertTrue(ctrlJs.contains("setDeckVolume(100)"))
+        assertTrue(ctrlJs.contains("pauseDeckVideo()"))
+
+        val mobileJs = buildMobileWatchViewportJs(initialVolume = 50, desiredPlaying = true)
+        assertTrue(mobileJs.contains("setDeckVolume"))
+        assertTrue(mobileJs.contains("playDeckVideo"))
+
+        val fullLeftDeckA = DualDeckAudioEngine.computeEffectiveDeckGain(
+            volume = 1f,
+            crossfader = -1f,
+            gain = 0.7f,
+            masterVolume = 1f,
+            isDeckA = true
+        )
+        val fullLeftDeckB = DualDeckAudioEngine.computeEffectiveDeckGain(
+            volume = 1f,
+            crossfader = -1f,
+            gain = 0.7f,
+            masterVolume = 1f,
+            isDeckA = false
+        )
+        assertTrue(fullLeftDeckA > 0.7f)
+        assertEquals(0f, fullLeftDeckB, 0.0001f)
+
+        val videoDeckVisible = DeckUiState(
+            deckId = DeckId.A,
+            mediaMode = DeckMediaMode.YOUTUBE_VIDEO,
+            videoState = DeckVideoState(title = "Test", youtubeVideoId = "dQw4w9WgXcQ"),
+            isVideoViewportVisible = true
+        )
+        assertTrue(videoDeckVisible.showEmbeddedVideo)
+        assertFalse(videoDeckVisible.copy(isVideoViewportVisible = false).showEmbeddedVideo)
+        assertFalse(videoDeckVisible.copy(mediaMode = DeckMediaMode.AUDIO).showEmbeddedVideo)
     }
 }

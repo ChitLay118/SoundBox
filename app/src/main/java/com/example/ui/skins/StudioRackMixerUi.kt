@@ -38,7 +38,10 @@ import com.example.model.DeckUiState
 import com.example.model.MixerUiState
 import com.example.model.MusicSourceTab
 import com.example.model.PadAction
+import com.example.model.DeckMediaMode
+import com.example.model.MediaPickerTab
 import com.example.ui.components.DualLayerSpectrumWaveform
+import com.example.ui.components.EmbeddedDeckVideoPlayer
 import com.example.ui.components.HorizontalCrossfader
 import com.example.ui.components.LedStripFader
 import com.example.ui.components.ProDualVuMeterBlock
@@ -148,7 +151,17 @@ private fun StudioRackDeckPanel(
             accent = accent,
             deckTag = deckTag,
             onTapHeader = { viewModel.setTrackPickerDeck(deck.deckId) },
-            onSwipeTrack = { viewModel.switchTrack(deck.deckId, it) }
+            onSwipeTrack = { viewModel.switchTrack(deck.deckId, it) },
+            hasVideoLoaded = deck.hasVideoLoaded,
+            isVideoViewportVisible = deck.showEmbeddedVideo,
+            onOpenVideoPicker = {
+                viewModel.openDeckMediaPicker(
+                    deck.deckId,
+                    if (deck.mediaMode == DeckMediaMode.YOUTUBE_VIDEO) MediaPickerTab.YOUTUBE_SEARCH
+                    else MediaPickerTab.PHONE_VIDEOS
+                )
+            },
+            onToggleVideoViewport = { viewModel.toggleDeckVideoViewport(deck.deckId) }
         )
 
         val loopStart = if (deck.durationMs > 0L) (deck.loopStartMs.toFloat() / deck.durationMs).coerceIn(0f, 1f) else 0f
@@ -204,7 +217,9 @@ private fun StudioRackDeckPanel(
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Column(
-                modifier = Modifier.weight(0.68f).fillMaxHeight(),
+                modifier = Modifier
+                    .weight(if (deck.showEmbeddedVideo) 0.58f else 0.68f)
+                    .fillMaxHeight(),
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 // 4 dedicated FX strip faders (DEPTH, RATE, BEAT, WET/DRY)
@@ -244,17 +259,35 @@ private fun StudioRackDeckPanel(
                 }
             }
 
-            XyFxPad(
-                x = deck.xyX,
-                y = deck.xyY,
-                selectedFx = deck.selectedFx,
-                isShiftLocked = deck.isShiftLocked,
-                accentColor = accent,
-                deckLabel = deckLabel,
-                onMove = { x, y -> viewModel.onXyPadMove(deck.deckId, x, y) },
-                onRelease = { viewModel.onXyPadRelease(deck.deckId) },
-                modifier = Modifier.weight(0.32f).fillMaxHeight()
-            )
+            if (deck.showEmbeddedVideo) {
+                EmbeddedDeckVideoPlayer(
+                    deck = deck,
+                    exoPlayer = viewModel.exoPlayerFor(deck.deckId),
+                    onOpenVideoPicker = {
+                        viewModel.openDeckMediaPicker(
+                            deck.deckId,
+                            if (deck.mediaMode == DeckMediaMode.YOUTUBE_VIDEO) MediaPickerTab.YOUTUBE_SEARCH
+                            else MediaPickerTab.PHONE_VIDEOS
+                        )
+                    },
+                    onSwitchToAudioMode = { viewModel.toggleDeckVideoViewport(deck.deckId) },
+                    onTogglePlayPause = { viewModel.togglePlayPause(deck.deckId) },
+                    compactOverlay = true,
+                    modifier = Modifier.weight(0.42f).fillMaxHeight()
+                )
+            } else {
+                XyFxPad(
+                    x = deck.xyX,
+                    y = deck.xyY,
+                    selectedFx = deck.selectedFx,
+                    isShiftLocked = deck.isShiftLocked,
+                    accentColor = accent,
+                    deckLabel = deckLabel,
+                    onMove = { x, y -> viewModel.onXyPadMove(deck.deckId, x, y) },
+                    onRelease = { viewModel.onXyPadRelease(deck.deckId) },
+                    modifier = Modifier.weight(0.32f).fillMaxHeight()
+                )
+            }
         }
 
         SkinTransportRow(

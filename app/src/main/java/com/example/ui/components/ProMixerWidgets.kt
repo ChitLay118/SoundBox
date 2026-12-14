@@ -32,11 +32,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -205,7 +208,11 @@ fun SwipeableSkinTrackHeader(
     deckTag: String,
     onTapHeader: () -> Unit,
     onSwipeTrack: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    hasVideoLoaded: Boolean = false,
+    isVideoViewportVisible: Boolean = false,
+    onOpenVideoPicker: (() -> Unit)? = null,
+    onToggleVideoViewport: (() -> Unit)? = null
 ) {
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
@@ -343,13 +350,70 @@ fun SwipeableSkinTrackHeader(
                     )
                 }
             }
-            if (trackIndex >= 0 && libraryCount > 1) {
+            if (trackIndex >= 0 && libraryCount > 1 && !hasVideoLoaded) {
                 Text(
                     text = "${trackIndex + 1}/$libraryCount",
                     color = TextMuted,
                     fontFamily = MonoFontFamily,
                     fontSize = 8.sp
                 )
+            }
+            if (hasVideoLoaded && onToggleVideoViewport != null) {
+                Box(
+                    modifier = Modifier
+                        .height(19.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(if (isVideoViewportVisible) accent.copy(alpha = 0.24f) else ConsoleControlSurface)
+                        .border(0.7.dp, accent.copy(alpha = 0.75f), RoundedCornerShape(4.dp))
+                        .clickable(onClick = onToggleVideoViewport)
+                        .padding(horizontal = 3.5.dp)
+                        .testTag("${deckTag}_header_mode_toggle"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isVideoViewportVisible) Icons.Filled.Audiotrack else Icons.Filled.Videocam,
+                            contentDescription = stringResource(
+                                if (isVideoViewportVisible) R.string.switch_to_audio_mode_desc
+                                else R.string.switch_to_video_view_desc
+                            ),
+                            tint = accent,
+                            modifier = Modifier.size(9.dp)
+                        )
+                        Text(
+                            text = stringResource(
+                                if (isVideoViewportVisible) R.string.audio_mode_short
+                                else R.string.video_mode_short
+                            ),
+                            color = TextPrimary,
+                            fontFamily = DisplayFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 6.5.sp
+                        )
+                    }
+                }
+            }
+            if (onOpenVideoPicker != null) {
+                Box(
+                    modifier = Modifier
+                        .size(19.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(if (hasVideoLoaded) accent.copy(alpha = 0.16f) else ConsoleControlSurface)
+                        .border(0.7.dp, if (hasVideoLoaded) accent else ConsoleBorder, RoundedCornerShape(4.dp))
+                        .clickable(onClick = onOpenVideoPicker)
+                        .testTag("${deckTag}_header_video_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.OndemandVideo,
+                        contentDescription = stringResource(R.string.pick_video_youtube_desc),
+                        tint = if (hasVideoLoaded) accent else TextSecondary,
+                        modifier = Modifier.size(11.dp)
+                    )
+                }
             }
             Text(
                 text = "${formatTimeMs(positionMs)}/${formatTimeMs(durationMs)}",

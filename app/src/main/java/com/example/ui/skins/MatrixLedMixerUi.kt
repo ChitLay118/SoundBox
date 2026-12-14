@@ -46,11 +46,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.DeckId
+import com.example.model.DeckMediaMode
 import com.example.model.DeckUiState
+import com.example.model.MediaPickerTab
 import com.example.model.MixerUiState
 import com.example.model.MusicSourceTab
 import com.example.ui.components.CurvedArcCrossfader
 import com.example.ui.components.DualLayerSpectrumWaveform
+import com.example.ui.components.EmbeddedDeckVideoPlayer
 import com.example.ui.components.LedStripFader
 import com.example.ui.components.LedVuMeter
 import com.example.ui.components.SwipeableSkinTrackHeader
@@ -162,7 +165,17 @@ private fun MatrixLedDeckPanel(
             accent = accent,
             deckTag = deckTag,
             onTapHeader = { viewModel.setTrackPickerDeck(deck.deckId) },
-            onSwipeTrack = { viewModel.switchTrack(deck.deckId, it) }
+            onSwipeTrack = { viewModel.switchTrack(deck.deckId, it) },
+            hasVideoLoaded = deck.hasVideoLoaded,
+            isVideoViewportVisible = deck.showEmbeddedVideo,
+            onOpenVideoPicker = {
+                viewModel.openDeckMediaPicker(
+                    deck.deckId,
+                    if (deck.mediaMode == DeckMediaMode.YOUTUBE_VIDEO) MediaPickerTab.YOUTUBE_SEARCH
+                    else MediaPickerTab.PHONE_VIDEOS
+                )
+            },
+            onToggleVideoViewport = { viewModel.toggleDeckVideoViewport(deck.deckId) }
         )
 
         val loopStart = if (deck.durationMs > 0L) (deck.loopStartMs.toFloat() / deck.durationMs).coerceIn(0f, 1f) else 0f
@@ -183,7 +196,7 @@ private fun MatrixLedDeckPanel(
             modifier = Modifier.fillMaxWidth().height(52.dp)
         )
 
-        // Outer Tempo/Pitch + XY column and 6-Strip Vertical LED Faders + Dual Horizontal LED Bars
+        // Outer Tempo/Pitch + XY column and 6-Strip Vertical LED Faders + Dual Horizontal LED Bars + Optional Embedded Video Viewport
         Row(
             modifier = Modifier.weight(1f).fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -197,8 +210,28 @@ private fun MatrixLedDeckPanel(
                 )
             }
 
+            if (!isLeft && deck.showEmbeddedVideo) {
+                EmbeddedDeckVideoPlayer(
+                    deck = deck,
+                    exoPlayer = viewModel.exoPlayerFor(deck.deckId),
+                    onOpenVideoPicker = {
+                        viewModel.openDeckMediaPicker(
+                            deck.deckId,
+                            if (deck.mediaMode == DeckMediaMode.YOUTUBE_VIDEO) MediaPickerTab.YOUTUBE_SEARCH
+                            else MediaPickerTab.PHONE_VIDEOS
+                        )
+                    },
+                    onSwitchToAudioMode = { viewModel.toggleDeckVideoViewport(deck.deckId) },
+                    onTogglePlayPause = { viewModel.togglePlayPause(deck.deckId) },
+                    compactOverlay = true,
+                    modifier = Modifier.weight(0.40f).fillMaxHeight()
+                )
+            }
+
             Column(
-                modifier = Modifier.weight(1f).fillMaxHeight(),
+                modifier = Modifier
+                    .weight(if (deck.showEmbeddedVideo) 0.60f else 1f)
+                    .fillMaxHeight(),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 // 6 Vertical LED-Lit Channel Strip Faders
@@ -227,6 +260,24 @@ private fun MatrixLedDeckPanel(
                         .background(ConsoleBackgroundDeep)
                         .border(1.dp, ConsoleBorder, RoundedCornerShape(5.dp))
                         .padding(horizontal = 4.dp, vertical = 3.dp)
+                )
+            }
+
+            if (isLeft && deck.showEmbeddedVideo) {
+                EmbeddedDeckVideoPlayer(
+                    deck = deck,
+                    exoPlayer = viewModel.exoPlayerFor(deck.deckId),
+                    onOpenVideoPicker = {
+                        viewModel.openDeckMediaPicker(
+                            deck.deckId,
+                            if (deck.mediaMode == DeckMediaMode.YOUTUBE_VIDEO) MediaPickerTab.YOUTUBE_SEARCH
+                            else MediaPickerTab.PHONE_VIDEOS
+                        )
+                    },
+                    onSwitchToAudioMode = { viewModel.toggleDeckVideoViewport(deck.deckId) },
+                    onTogglePlayPause = { viewModel.togglePlayPause(deck.deckId) },
+                    compactOverlay = true,
+                    modifier = Modifier.weight(0.40f).fillMaxHeight()
                 )
             }
 

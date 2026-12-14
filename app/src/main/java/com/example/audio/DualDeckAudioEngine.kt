@@ -156,6 +156,30 @@ class DualDeckAudioEngine(
         channel.player.playWhenReady = autoPlay
     }
 
+    fun loadVideoUri(deckId: DeckId, uriString: String, autoPlay: Boolean, waveform: List<Float> = emptyList()) {
+        if (released) return
+        val channel = channelFor(deckId)
+        channel.currentWaveform = waveform
+        channel.hasLoadedMedia = true
+        channel.player.setMediaItem(MediaItem.fromUri(uriString.toUri()))
+        channel.player.prepare()
+        channel.player.seekTo(0L)
+        channel.player.playWhenReady = autoPlay
+    }
+
+    fun pauseDeck(deckId: DeckId) {
+        if (released) return
+        val channel = channelFor(deckId)
+        channel.resumeAfterScratch = false
+        runCatching {
+            channel.player.playWhenReady = false
+            channel.player.pause()
+        }
+        channel.meter.zero()
+    }
+
+    fun playerFor(deckId: DeckId): ExoPlayer = channelFor(deckId).player
+
     fun updateTrackWaveform(deckId: DeckId, waveform: List<Float>) {
         channelFor(deckId).currentWaveform = waveform
     }
@@ -428,6 +452,20 @@ class DualDeckAudioEngine(
             val gainA = cos(angle).toFloat().coerceIn(0f, 1f)
             val gainB = sin(angle).toFloat().coerceIn(0f, 1f)
             return gainA to gainB
+        }
+
+        fun computeEffectiveDeckGain(
+            volume: Float,
+            crossfader: Float,
+            gain: Float = 0.7f,
+            masterVolume: Float = 0.85f,
+            isDeckA: Boolean
+        ): Float {
+            val (xfA, xfB) = computeEqualPowerGains(crossfader)
+            val xf = if (isDeckA) xfA else xfB
+            val trim = trimGainFactor(gain)
+            val masterFactor = (masterVolume.coerceIn(0f, 1f) / 0.85f).coerceIn(0f, 1.18f)
+            return (perceptualFader(volume) * xf * trim * masterFactor).coerceIn(0f, 1f)
         }
 
         private fun perceptualFader(value: Float): Float {

@@ -5,20 +5,27 @@ import android.net.Uri
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.media3.exoplayer.ExoPlayer
 import com.example.audio.DualDeckAudioEngine
 import com.example.data.LocalMusicRepository
+import com.example.data.LocalVideoRepository
 import com.example.data.MusicCatalogRepository
 import com.example.data.SavedScreenRepository
 import com.example.data.TrackDownloader
+import com.example.data.YouTubeSearchRepository
 import com.example.model.DeckId
+import com.example.model.DeckMediaMode
 import com.example.model.DeckUiState
+import com.example.model.DeckVideoState
 import com.example.model.FxType
 import com.example.model.GRAPHIC_EQ_14_PRESETS
 import com.example.model.LOOP_BEAT_OPTIONS
 import com.example.model.LocalAudioTrack
+import com.example.model.LocalVideoItem
 import com.example.model.MASTER_EQ_PRESETS
 import com.example.model.MasterDspState
 import com.example.model.MasterEqPreset
+import com.example.model.MediaPickerTab
 import com.example.model.MixerSkin
 import com.example.model.MixerUiState
 import com.example.model.MusicSourceTab
@@ -26,6 +33,10 @@ import com.example.model.PadAction
 import com.example.model.PermissionState
 import com.example.model.RemoteCatalogTrack
 import com.example.model.SavedScreenItem
+import com.example.model.YouTubeSearchResult
+import com.example.model.buildSeededWaveformShape
+import com.example.model.formatFileSize
+import com.example.model.formatTimeMs
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,6 +50,8 @@ import kotlin.math.roundToInt
 class MixerViewModel(application: Application) : AndroidViewModel(application) {
 
     private val musicRepository = LocalMusicRepository(application.applicationContext)
+    private val localVideoRepository = LocalVideoRepository(application.applicationContext)
+    private val youTubeSearchRepository = YouTubeSearchRepository()
     private val catalogRepository = MusicCatalogRepository(application.applicationContext)
     private val trackDownloader = TrackDownloader(application.applicationContext)
     private val screenRepository = SavedScreenRepository(application.applicationContext)
@@ -69,6 +82,8 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
     private var statusJob: Job? = null
     private var telemetryTickerJob: Job? = null
     private var catalogJob: Job? = null
+    private var localVideoScanJob: Job? = null
+    private var youtubeSearchJob: Job? = null
     private var waveformJobA: Job? = null
     private var waveformJobB: Job? = null
 
@@ -119,23 +134,31 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
                 lastTickRealtimeMs = now
 
                 val current = _uiState.value
-                audioEngine.enforceLoop(
-                    DeckId.A,
-                    current.deckA.isLoopActive,
-                    current.deckA.loopStartMs,
-                    current.deckA.loopEndMs
-                )
-                audioEngine.enforceLoop(
-                    DeckId.B,
-                    current.deckB.isLoopActive,
-                    current.deckB.loopStartMs,
-                    current.deckB.loopEndMs
-                )
+                val isYtA = current.deckA.mediaMode == DeckMediaMode.YOUTUBE_VIDEO
+                val isYtB = current.deckB.mediaMode == DeckMediaMode.YOUTUBE_VIDEO
 
-                val snapA = audioEngine.readDeckSnapshot(DeckId.A)
-                val snapB = audioEngine.readDeckSnapshot(DeckId.B)
+                if (!isYtA) {
+                    audioEngine.enforceLoop(
+                        DeckId.A,
+                        current.deckA.isLoopActive,
+                        current.deckA.loopStartMs,
+                        current.deckA.loopEndMs
+                    )
+                }
+                if (!isYtB) {
+                    audioEngine.enforceLoop(
+                        DeckId.B,
+                        current.deckB.isLoopActive,
+                        current.deckB.loopStartMs,
+                        current.deckB.loopEndMs
+                    )
+                }
 
-                val anyPlaying = snapA.isPlaying || snapB.isPlaying
+                val snapA = if (isYtA) null else audioEngine.readDeckSnapshot(DeckId.A)
+                val snapB = if (isYtB) null else audioEngine.readDeckSnapshot(DeckId.B)
+
+                val anyPlaying = (if (isYtA) current.deckA.isPlaying else snapA?.isPlaying == true) ||
+                    (if (isYtB) current.deckB.isPlaying else snapB?.isPlaying == true)
                 val nextBeatStep = if (anyPlaying) {
                     val beatDurationMs = 60_000.0 / current.masterBpm.coerceIn(60f, 200f)
                     beatAccumulatorMs += dtMs
@@ -150,36 +173,47 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
                     current.beatStep
                 }
 
-                val changed = snapA.isPlaying != current.deckA.isPlaying ||
+                val changedA = snapA != null && (
+                    snapA.isPlaying != current.deckA.isPlaying ||
+                        (!current.deckA.isScratching && snapA.positionMs != current.deckA.positionMs) ||
+                        (snapA.durationMs > 0L && snapA.durationMs != current.deckA.durationMs) ||
+                        snapA.vuLevel != current.deckA.vuLevel ||
+                        snapA.vuPeak != current.deckA.vuPeak
+                    )
+                val changedB = snapB != null && (
                     snapB.isPlaying != current.deckB.isPlaying ||
-                    (!current.deckA.isScratching && snapA.positionMs != current.deckA.positionMs) ||
-                    (!current.deckB.isScratching && snapB.positionMs != current.deckB.positionMs) ||
-                    (snapA.durationMs > 0L && snapA.durationMs != current.deckA.durationMs) ||
-                    (snapB.durationMs > 0L && snapB.durationMs != current.deckB.durationMs) ||
-                    snapA.vuLevel != current.deckA.vuLevel ||
-                    snapA.vuPeak != current.deckA.vuPeak ||
-                    snapB.vuLevel != current.deckB.vuLevel ||
-                    snapB.vuPeak != current.deckB.vuPeak ||
-                    nextBeatStep != current.beatStep
+                        (!current.deckB.isScratching && snapB.positionMs != current.deckB.positionMs) ||
+                        (snapB.durationMs > 0L && snapB.durationMs != current.deckB.durationMs) ||
+                        snapB.vuLevel != current.deckB.vuLevel ||
+                        snapB.vuPeak != current.deckB.vuPeak
+                    )
 
-                if (changed) {
+                if (changedA || changedB || nextBeatStep != current.beatStep) {
                     _uiState.update { state ->
                         state.copy(
                             beatStep = nextBeatStep,
-                            deckA = state.deckA.copy(
-                                isPlaying = if (state.deckA.isScratching) state.deckA.isPlaying else snapA.isPlaying,
-                                positionMs = if (state.deckA.isScratching) state.deckA.positionMs else snapA.positionMs,
-                                durationMs = if (snapA.durationMs > 0L) snapA.durationMs else state.deckA.durationMs,
-                                vuLevel = snapA.vuLevel,
-                                vuPeak = snapA.vuPeak
-                            ),
-                            deckB = state.deckB.copy(
-                                isPlaying = if (state.deckB.isScratching) state.deckB.isPlaying else snapB.isPlaying,
-                                positionMs = if (state.deckB.isScratching) state.deckB.positionMs else snapB.positionMs,
-                                durationMs = if (snapB.durationMs > 0L) snapB.durationMs else state.deckB.durationMs,
-                                vuLevel = snapB.vuLevel,
-                                vuPeak = snapB.vuPeak
-                            )
+                            deckA = if (snapA != null && state.deckA.mediaMode != DeckMediaMode.YOUTUBE_VIDEO) {
+                                state.deckA.copy(
+                                    isPlaying = if (state.deckA.isScratching) state.deckA.isPlaying else snapA.isPlaying,
+                                    positionMs = if (state.deckA.isScratching) state.deckA.positionMs else snapA.positionMs,
+                                    durationMs = if (snapA.durationMs > 0L) snapA.durationMs else state.deckA.durationMs,
+                                    vuLevel = snapA.vuLevel,
+                                    vuPeak = snapA.vuPeak
+                                )
+                            } else {
+                                state.deckA
+                            },
+                            deckB = if (snapB != null && state.deckB.mediaMode != DeckMediaMode.YOUTUBE_VIDEO) {
+                                state.deckB.copy(
+                                    isPlaying = if (state.deckB.isScratching) state.deckB.isPlaying else snapB.isPlaying,
+                                    positionMs = if (state.deckB.isScratching) state.deckB.positionMs else snapB.positionMs,
+                                    durationMs = if (snapB.durationMs > 0L) snapB.durationMs else state.deckB.durationMs,
+                                    vuLevel = snapB.vuLevel,
+                                    vuPeak = snapB.vuPeak
+                                )
+                            } else {
+                                state.deckB
+                            }
                         )
                     }
                 }
@@ -337,6 +371,9 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
                 track = track,
                 trackIndex = resolvedIndex,
                 sourceTab = sourceTab,
+                mediaMode = DeckMediaMode.AUDIO,
+                videoState = null,
+                isVideoViewportVisible = false,
                 isPlaying = autoPlay,
                 positionMs = 0L,
                 durationMs = track.durationMs.coerceAtLeast(0L),
@@ -401,6 +438,23 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
     fun switchTrack(deckId: DeckId, delta: Int) {
         val state = _uiState.value
         val deck = if (deckId == DeckId.A) state.deckA else state.deckB
+
+        if (deck.mediaMode == DeckMediaMode.LOCAL_VIDEO &&
+            deck.videoState?.isRemoteStream == false &&
+            state.localVideos.isNotEmpty()
+        ) {
+            val videos = state.localVideos
+            if (videos.size == 1) {
+                audioEngine.seekTo(deckId, 0L)
+                updateDeck(deckId) { it.copy(positionMs = 0L) }
+                postStatus("Only 1 video · Restarted")
+                return
+            }
+            val currentVidIdx = videos.indexOfFirst { it.uriString == deck.videoState.uriString }
+            val nextVidIdx = computeWrappedTrackIndex(currentVidIdx, delta, videos.size)
+            playLocalVideoOnDeck(deckId, videos[nextVidIdx])
+            return
+        }
 
         val useOnlineCatalog = when {
             deck.sourceTab == MusicSourceTab.ONLINE_CATALOG && state.remoteCatalogTracks.isNotEmpty() -> true
@@ -498,15 +552,34 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun exoPlayerFor(deckId: DeckId): ExoPlayer = audioEngine.playerFor(deckId)
+
+    fun effectiveYoutubeVolume(deckId: DeckId): Float {
+        val state = _uiState.value
+        val deck = if (deckId == DeckId.A) state.deckA else state.deckB
+        return DualDeckAudioEngine.computeEffectiveDeckGain(
+            volume = deck.volume,
+            crossfader = state.crossfader,
+            gain = deck.gain,
+            masterVolume = state.masterVolume,
+            isDeckA = (deckId == DeckId.A)
+        )
+    }
+
     fun togglePlayPause(deckId: DeckId) {
         val state = _uiState.value
         val deck = if (deckId == DeckId.A) state.deckA else state.deckB
+        if (deck.mediaMode == DeckMediaMode.YOUTUBE_VIDEO && deck.videoState?.youtubeVideoId != null) {
+            val nextPlaying = !deck.isPlaying
+            updateDeck(deckId) { it.copy(isPlaying = nextPlaying) }
+            return
+        }
         if (deck.track == null) {
             if (state.localTracks.isNotEmpty()) {
                 val idx = if (deckId == DeckId.B && state.localTracks.size > 1) 1 else 0
                 loadTrackOnDeck(deckId, state.localTracks[idx], autoPlay = true, explicitIndex = idx)
             } else {
-                _uiState.update { it.copy(trackPickerDeck = deckId) }
+                openDeckMediaPicker(deckId, MediaPickerTab.PHONE_MUSIC)
             }
             return
         }
@@ -675,8 +748,13 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
 
     fun triggerCue(deckId: DeckId) {
         val deck = deckStateFor(deckId)
+        if (deck.mediaMode == DeckMediaMode.YOUTUBE_VIDEO) {
+            updateDeck(deckId) { it.copy(isPlaying = false) }
+            postStatus("Deck ${deckId.name} · Video Paused")
+            return
+        }
         if (deck.track == null) {
-            setTrackPickerDeck(deckId)
+            openDeckMediaPicker(deckId)
             return
         }
         if (deck.isPlaying) {
@@ -943,6 +1021,8 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
                 showScreenMenu = false,
                 trackPickerDeck = null,
                 showMasterSettings = false,
+                showVideoPicker = false,
+                floatingVideo = state.floatingVideo.copy(isPlaying = false),
                 deckA = pausedA,
                 deckB = pausedB
             )
@@ -977,8 +1057,10 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
                 trackPickerDeck = null,
                 showMasterSettings = false,
                 showPermissionDialog = false,
+                showVideoPicker = false,
                 activeScreen = null,
                 activeScreenHtml = null,
+                floatingVideo = state.floatingVideo.copy(isPlaying = false),
                 deckA = state.deckA.copy(
                     isPlaying = false,
                     isScratching = false,
@@ -1054,16 +1136,76 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setTrackPickerDeck(deckId: DeckId?) {
-        _uiState.update { state ->
-            val preferredTab = if (deckId != null) {
-                deckStateFor(deckId).sourceTab
-            } else {
-                state.selectedLibraryTab
-            }
-            state.copy(trackPickerDeck = deckId, selectedLibraryTab = preferredTab)
+        if (deckId == null) {
+            _uiState.update { it.copy(trackPickerDeck = null) }
+            return
         }
-        if (deckId != null && _uiState.value.remoteCatalogTracks.isEmpty() && !_uiState.value.isLoadingCatalog) {
+        openDeckMediaPicker(deckId = deckId, initialTab = null)
+    }
+
+    fun openDeckMediaPicker(deckId: DeckId, initialTab: MediaPickerTab? = null) {
+        val deck = deckStateFor(deckId)
+        val resolvedTab = initialTab ?: when {
+            deck.mediaMode == DeckMediaMode.YOUTUBE_VIDEO -> MediaPickerTab.YOUTUBE_SEARCH
+            deck.mediaMode == DeckMediaMode.LOCAL_VIDEO && deck.videoState?.isRemoteStream == true ->
+                MediaPickerTab.DIRECT_URL
+            deck.mediaMode == DeckMediaMode.LOCAL_VIDEO -> MediaPickerTab.PHONE_VIDEOS
+            deck.sourceTab == MusicSourceTab.ONLINE_CATALOG -> MediaPickerTab.ONLINE_MUSIC
+            else -> MediaPickerTab.PHONE_MUSIC
+        }
+
+        _uiState.update { state ->
+            state.copy(
+                trackPickerDeck = deckId,
+                selectedPickerTab = resolvedTab,
+                selectedLibraryTab = when (resolvedTab) {
+                    MediaPickerTab.ONLINE_MUSIC -> MusicSourceTab.ONLINE_CATALOG
+                    MediaPickerTab.PHONE_MUSIC -> MusicSourceTab.PHONE_MUSIC
+                    else -> state.selectedLibraryTab
+                }
+            )
+        }
+
+        when (resolvedTab) {
+            MediaPickerTab.ONLINE_MUSIC -> {
+                if (_uiState.value.remoteCatalogTracks.isEmpty() && !_uiState.value.isLoadingCatalog) {
+                    loadOnlineCatalog(forceRefresh = false)
+                }
+            }
+            MediaPickerTab.PHONE_VIDEOS -> {
+                if (_uiState.value.localVideos.isEmpty() && !_uiState.value.isScanningVideos) {
+                    refreshLocalVideos()
+                }
+            }
+            else -> {
+                if (_uiState.value.remoteCatalogTracks.isEmpty() && !_uiState.value.isLoadingCatalog) {
+                    loadOnlineCatalog(forceRefresh = false)
+                }
+            }
+        }
+    }
+
+    fun selectPickerTab(tab: MediaPickerTab) {
+        _uiState.update { state ->
+            state.copy(
+                selectedPickerTab = tab,
+                selectedLibraryTab = when (tab) {
+                    MediaPickerTab.ONLINE_MUSIC -> MusicSourceTab.ONLINE_CATALOG
+                    MediaPickerTab.PHONE_MUSIC -> MusicSourceTab.PHONE_MUSIC
+                    else -> state.selectedLibraryTab
+                }
+            )
+        }
+        if (tab == MediaPickerTab.ONLINE_MUSIC &&
+            _uiState.value.remoteCatalogTracks.isEmpty() &&
+            !_uiState.value.isLoadingCatalog
+        ) {
             loadOnlineCatalog(forceRefresh = false)
+        } else if (tab == MediaPickerTab.PHONE_VIDEOS &&
+            _uiState.value.localVideos.isEmpty() &&
+            !_uiState.value.isScanningVideos
+        ) {
+            refreshLocalVideos()
         }
     }
 
@@ -1073,6 +1215,309 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleFullscreen() {
         _uiState.update { it.copy(isFullscreen = !it.isFullscreen) }
+    }
+
+    // --- Embedded Dual-Deck Video Playback & In-App YouTube Search ---
+
+    fun toggleDeckVideoViewport(deckId: DeckId) {
+        val deck = deckStateFor(deckId)
+        if (deck.mediaMode != DeckMediaMode.AUDIO && deck.videoState != null) {
+            val nextVisible = !deck.isVideoViewportVisible
+            updateDeck(deckId) { it.copy(isVideoViewportVisible = nextVisible) }
+            postStatus(
+                if (nextVisible) "Deck ${deckId.name} · Video View"
+                else "Deck ${deckId.name} · Audio Turntable View"
+            )
+        } else {
+            openDeckMediaPicker(deckId, MediaPickerTab.PHONE_VIDEOS)
+        }
+    }
+
+    fun refreshLocalVideos() {
+        localVideoScanJob?.cancel()
+        _uiState.update { it.copy(isScanningVideos = true) }
+        localVideoScanJob = viewModelScope.launch {
+            val scanned = localVideoRepository.scanDeviceVideos()
+            _uiState.update { state ->
+                val customPicked = state.localVideos.filter { it.id < 0L }
+                val merged = (customPicked + scanned).distinctBy { it.uriString }
+                state.copy(
+                    localVideos = merged,
+                    isScanningVideos = false
+                )
+            }
+        }
+    }
+
+    fun importPickedVideoUri(deckId: DeckId, uri: Uri) {
+        viewModelScope.launch {
+            val resolved = localVideoRepository.resolvePickedVideo(uri)
+            if (resolved == null) {
+                postStatus("Could not open selected video")
+                return@launch
+            }
+            _uiState.update { state ->
+                val merged = (listOf(resolved) + state.localVideos).distinctBy { it.uriString }
+                state.copy(localVideos = merged)
+            }
+            playLocalVideoOnDeck(deckId, resolved)
+        }
+    }
+
+    fun playLocalVideoOnDeck(deckId: DeckId, item: LocalVideoItem) {
+        val subtitle = buildList {
+            if (item.durationMs > 0L) add(formatTimeMs(item.durationMs))
+            if (item.resolutionLabel.isNotBlank()) add(item.resolutionLabel)
+            val sizeText = formatFileSize(item.sizeBytes)
+            if (sizeText.isNotBlank()) add(sizeText)
+        }.joinToString(" · ")
+
+        val waveform = buildSeededWaveformShape(item.uriString)
+        val syntheticTrack = LocalAudioTrack(
+            id = item.id,
+            title = item.title,
+            artist = subtitle.ifBlank { "Local Video" },
+            uriString = item.uriString,
+            durationMs = item.durationMs.coerceAtLeast(0L),
+            estimatedBpm = 128f,
+            waveform = waveform
+        )
+
+        audioEngine.loadVideoUri(
+            deckId = deckId,
+            uriString = item.uriString,
+            autoPlay = true,
+            waveform = waveform
+        )
+
+        updateDeck(deckId) {
+            it.copy(
+                track = syntheticTrack,
+                mediaMode = DeckMediaMode.LOCAL_VIDEO,
+                videoState = DeckVideoState(
+                    title = item.title,
+                    subtitle = subtitle,
+                    uriString = item.uriString,
+                    youtubeVideoId = null,
+                    isRemoteStream = false
+                ),
+                isVideoViewportVisible = true,
+                isPlaying = true,
+                positionMs = 0L,
+                durationMs = item.durationMs.coerceAtLeast(0L),
+                isLoopActive = false,
+                loopStartMs = 0L,
+                loopEndMs = 0L,
+                vuLevel = 0f,
+                vuPeak = 0f
+            )
+        }
+        _uiState.update { it.copy(trackPickerDeck = null) }
+
+        val state = _uiState.value
+        val updatedDeck = deckStateFor(deckId)
+        applyTempoForDeck(updatedDeck, state.masterBpm, state.keyLockEnabled)
+        applyCurrentMixGains()
+        audioEngine.applyDeckDsp(updatedDeck, state.masterDsp)
+        postStatus("Deck ${deckId.name} · Video: ${item.title}")
+    }
+
+    fun updateYouTubeQuery(query: String) {
+        _uiState.update { it.copy(youtubeSearchQuery = query, youtubeSearchError = null) }
+    }
+
+    fun submitYouTubeSearch(rawQuery: String, targetDeck: DeckId = _uiState.value.trackPickerDeck ?: DeckId.A) {
+        val query = rawQuery.trim()
+        _uiState.update { it.copy(youtubeSearchQuery = query) }
+        if (query.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    isSearchingYouTube = false,
+                    youtubeSearchError = "Enter keywords or paste a YouTube URL"
+                )
+            }
+            return
+        }
+
+        val directId = YouTubeSearchRepository.extractYouTubeVideoId(query)
+        if (directId != null) {
+            playYouTubeVideoIdOnDeck(targetDeck, directId, titleOverride = null)
+            return
+        }
+
+        youtubeSearchJob?.cancel()
+        _uiState.update {
+            it.copy(
+                isSearchingYouTube = true,
+                youtubeSearchError = null
+            )
+        }
+        youtubeSearchJob = viewModelScope.launch {
+            youTubeSearchRepository.search(query)
+                .onSuccess { results ->
+                    _uiState.update {
+                        it.copy(
+                            youtubeResults = results,
+                            isSearchingYouTube = false,
+                            youtubeSearchError = if (results.isEmpty()) {
+                                "No videos found for \"$query\""
+                            } else {
+                                null
+                            }
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isSearchingYouTube = false,
+                            youtubeSearchError = err.message ?: "YouTube search failed"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun playYouTubeResultOnDeck(deckId: DeckId, result: YouTubeSearchResult) {
+        audioEngine.pauseDeck(deckId)
+        val waveform = buildSeededWaveformShape("yt:${result.videoId}")
+        val syntheticTrack = LocalAudioTrack(
+            id = -result.videoId.hashCode().toLong().let { if (it == 0L) 1L else it },
+            title = result.title,
+            artist = result.channelName.ifBlank { "YouTube" },
+            uriString = "yt://${result.videoId}",
+            durationMs = 0L,
+            estimatedBpm = 128f,
+            waveform = waveform,
+            isRemote = true
+        )
+
+        updateDeck(deckId) {
+            it.copy(
+                track = syntheticTrack,
+                mediaMode = DeckMediaMode.YOUTUBE_VIDEO,
+                videoState = DeckVideoState(
+                    title = result.title,
+                    subtitle = result.durationText,
+                    uriString = "https://www.youtube.com/watch?v=${result.videoId}",
+                    youtubeVideoId = result.videoId,
+                    channelName = result.channelName,
+                    thumbnailUrl = result.thumbnailUrl,
+                    isRemoteStream = true
+                ),
+                isVideoViewportVisible = true,
+                isPlaying = true,
+                positionMs = 0L,
+                durationMs = 0L,
+                isLoopActive = false,
+                loopStartMs = 0L,
+                loopEndMs = 0L,
+                vuLevel = 0f,
+                vuPeak = 0f
+            )
+        }
+        _uiState.update { it.copy(trackPickerDeck = null) }
+        postStatus("Deck ${deckId.name} · YouTube: ${result.title}")
+    }
+
+    fun playYouTubeVideoIdOnDeck(deckId: DeckId, videoId: String, titleOverride: String? = null) {
+        val cleanId = videoId.trim()
+        if (cleanId.length != 11) {
+            postStatus("Invalid YouTube video ID")
+            return
+        }
+        val title = titleOverride?.trim()?.takeIf { it.isNotEmpty() } ?: "YouTube Video ($cleanId)"
+        playYouTubeResultOnDeck(
+            deckId = deckId,
+            result = YouTubeSearchResult(
+                videoId = cleanId,
+                title = title,
+                channelName = "YouTube",
+                durationText = "",
+                thumbnailUrl = "https://i.ytimg.com/vi/$cleanId/hqdefault.jpg"
+            )
+        )
+    }
+
+    fun playStreamVideoUrlOnDeck(deckId: DeckId, rawUrl: String) {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) {
+            postStatus("Enter a valid video or stream URL")
+            return
+        }
+
+        val ytId = YouTubeSearchRepository.extractYouTubeVideoId(trimmed)
+        if (ytId != null) {
+            playYouTubeVideoIdOnDeck(deckId, ytId, titleOverride = null)
+            return
+        }
+
+        val lower = trimmed.lowercase()
+        val isSupportedScheme = lower.startsWith("https://") ||
+            lower.startsWith("http://") ||
+            lower.startsWith("content://")
+        if (!isSupportedScheme) {
+            postStatus("URL must start with https:// or http://")
+            return
+        }
+
+        val displayTitle = Uri.parse(trimmed).lastPathSegment
+            ?.substringBefore('?')
+            ?.ifBlank { null }
+            ?: "Network Stream"
+        val waveform = buildSeededWaveformShape(trimmed)
+        val syntheticTrack = LocalAudioTrack(
+            id = -trimmed.hashCode().toLong().let { if (it == 0L) 2L else it },
+            title = displayTitle,
+            artist = "Stream Video URL",
+            uriString = trimmed,
+            durationMs = 0L,
+            estimatedBpm = 128f,
+            waveform = waveform,
+            isRemote = true
+        )
+
+        audioEngine.loadVideoUri(
+            deckId = deckId,
+            uriString = trimmed,
+            autoPlay = true,
+            waveform = waveform
+        )
+
+        updateDeck(deckId) {
+            it.copy(
+                track = syntheticTrack,
+                mediaMode = DeckMediaMode.LOCAL_VIDEO,
+                videoState = DeckVideoState(
+                    title = displayTitle,
+                    subtitle = "Stream URL",
+                    uriString = trimmed,
+                    youtubeVideoId = null,
+                    isRemoteStream = true
+                ),
+                isVideoViewportVisible = true,
+                isPlaying = true,
+                positionMs = 0L,
+                durationMs = 0L,
+                isLoopActive = false,
+                loopStartMs = 0L,
+                loopEndMs = 0L,
+                vuLevel = 0f,
+                vuPeak = 0f
+            )
+        }
+        _uiState.update { it.copy(trackPickerDeck = null) }
+
+        val state = _uiState.value
+        val updatedDeck = deckStateFor(deckId)
+        applyTempoForDeck(updatedDeck, state.masterBpm, state.keyLockEnabled)
+        applyCurrentMixGains()
+        audioEngine.applyDeckDsp(updatedDeck, state.masterDsp)
+        postStatus("Deck ${deckId.name} · Stream: $displayTitle")
+    }
+
+    fun postVideoError(message: String) {
+        postStatus(message)
     }
 
     fun applyMasterPreset(preset: MasterEqPreset) {

@@ -26,11 +26,14 @@ import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -68,13 +71,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.DeckId
+import com.example.model.DeckMediaMode
 import com.example.model.DeckUiState
 import com.example.model.FxType
+import com.example.model.MediaPickerTab
 import com.example.model.MixerUiState
 import com.example.model.MusicSourceTab
 import com.example.model.PadAction
 import com.example.model.formatTimeMs
 import com.example.ui.components.CurvedArcCrossfader
+import com.example.ui.components.EmbeddedDeckVideoPlayer
 import com.example.ui.components.VerticalChannelFader
 import com.example.ui.components.XyFxPad
 import com.example.ui.theme.ConsoleBackgroundDeep
@@ -156,6 +162,14 @@ fun VortexArcMixerUi(
                 keyLockEnabled = uiState.keyLockEnabled,
                 isLeft = true,
                 onOpenPicker = { viewModel.setTrackPickerDeck(DeckId.A) },
+                onOpenVideoPicker = {
+                    viewModel.openDeckMediaPicker(
+                        DeckId.A,
+                        if (uiState.deckA.mediaMode == DeckMediaMode.YOUTUBE_VIDEO) MediaPickerTab.YOUTUBE_SEARCH
+                        else MediaPickerTab.PHONE_VIDEOS
+                    )
+                },
+                onToggleVideoViewport = { viewModel.toggleDeckVideoViewport(DeckId.A) },
                 onSwipeTrack = { viewModel.switchTrack(DeckId.A, it) },
                 onSeekFraction = { viewModel.seekDeckFraction(DeckId.A, it) },
                 onToggleKeyLock = { viewModel.toggleKeyLock() },
@@ -192,6 +206,14 @@ fun VortexArcMixerUi(
                 keyLockEnabled = uiState.keyLockEnabled,
                 isLeft = false,
                 onOpenPicker = { viewModel.setTrackPickerDeck(DeckId.B) },
+                onOpenVideoPicker = {
+                    viewModel.openDeckMediaPicker(
+                        DeckId.B,
+                        if (uiState.deckB.mediaMode == DeckMediaMode.YOUTUBE_VIDEO) MediaPickerTab.YOUTUBE_SEARCH
+                        else MediaPickerTab.PHONE_VIDEOS
+                    )
+                },
+                onToggleVideoViewport = { viewModel.toggleDeckVideoViewport(DeckId.B) },
                 onSwipeTrack = { viewModel.switchTrack(DeckId.B, it) },
                 onSeekFraction = { viewModel.seekDeckFraction(DeckId.B, it) },
                 onToggleKeyLock = { viewModel.toggleKeyLock() },
@@ -292,12 +314,15 @@ private fun VortexTopDeckSection(
     keyLockEnabled: Boolean,
     isLeft: Boolean,
     onOpenPicker: () -> Unit,
+    onOpenVideoPicker: () -> Unit,
+    onToggleVideoViewport: () -> Unit,
     onSwipeTrack: (Int) -> Unit,
     onSeekFraction: (Float) -> Unit,
     onToggleKeyLock: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val accent = if (isLeft) DeckACyan else DeckBCrimson
+    val deckTag = if (isLeft) "deck_a" else "deck_b"
     var dragAccum = 0f
 
     Row(
@@ -340,7 +365,7 @@ private fun VortexTopDeckSection(
                     .fillMaxWidth()
                     .clickable(onClick = onOpenPicker),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -359,6 +384,55 @@ private fun VortexTopDeckSection(
                         fontFamily = MonoFontFamily,
                         fontSize = 8.5.sp,
                         maxLines = 1
+                    )
+                }
+
+                if (deck.hasVideoLoaded) {
+                    Row(
+                        modifier = Modifier
+                            .height(20.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(if (deck.showEmbeddedVideo) accent.copy(alpha = 0.22f) else ConsoleControlSurface)
+                            .border(0.7.dp, if (deck.showEmbeddedVideo) accent else ConsoleBorder, RoundedCornerShape(4.dp))
+                            .clickable(onClick = onToggleVideoViewport)
+                            .padding(horizontal = 4.dp)
+                            .testTag("${deckTag}_header_mode_toggle"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (deck.showEmbeddedVideo) Icons.Filled.Audiotrack else Icons.Filled.Videocam,
+                            contentDescription = stringResource(
+                                if (deck.showEmbeddedVideo) R.string.switch_to_audio_mode_desc else R.string.switch_to_video_view_desc
+                            ),
+                            tint = accent,
+                            modifier = Modifier.size(10.dp)
+                        )
+                        Text(
+                            text = stringResource(if (deck.showEmbeddedVideo) R.string.audio_mode_short else R.string.video_mode_short),
+                            color = TextPrimary,
+                            fontFamily = DisplayFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 7.sp
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(ConsoleControlSurface)
+                        .border(0.7.dp, accent.copy(alpha = 0.65f), RoundedCornerShape(4.dp))
+                        .clickable(onClick = onOpenVideoPicker)
+                        .testTag("${deckTag}_header_video_btn"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.OndemandVideo,
+                        contentDescription = stringResource(R.string.pick_video_youtube_desc),
+                        tint = accent,
+                        modifier = Modifier.size(12.dp)
                     )
                 }
 
@@ -682,27 +756,63 @@ private fun VortexDeckConsole(
                     )
                 }
 
-                VortexDualRingJogWheel(
-                    deck = deck,
-                    effectiveBpm = effectiveBpm,
-                    accentColor = accent,
-                    isLeft = true,
-                    onScratchStart = { viewModel.onScratchStart(deck.deckId) },
-                    onScratchDelta = { viewModel.onScratchDelta(deck.deckId, it) },
-                    onScratchEnd = { viewModel.onScratchEnd(deck.deckId) },
-                    modifier = Modifier.weight(0.44f).fillMaxHeight()
-                )
+                if (deck.showEmbeddedVideo) {
+                    EmbeddedDeckVideoPlayer(
+                        deck = deck,
+                        exoPlayer = viewModel.exoPlayerFor(deck.deckId),
+                        onOpenVideoPicker = {
+                            viewModel.openDeckMediaPicker(
+                                deck.deckId,
+                                if (deck.mediaMode == DeckMediaMode.YOUTUBE_VIDEO) MediaPickerTab.YOUTUBE_SEARCH
+                                else MediaPickerTab.PHONE_VIDEOS
+                            )
+                        },
+                        onSwitchToAudioMode = { viewModel.toggleDeckVideoViewport(deck.deckId) },
+                        onTogglePlayPause = { viewModel.togglePlayPause(deck.deckId) },
+                        compactOverlay = true,
+                        modifier = Modifier.weight(0.44f).fillMaxHeight()
+                    )
+                } else {
+                    VortexDualRingJogWheel(
+                        deck = deck,
+                        effectiveBpm = effectiveBpm,
+                        accentColor = accent,
+                        isLeft = true,
+                        onScratchStart = { viewModel.onScratchStart(deck.deckId) },
+                        onScratchDelta = { viewModel.onScratchDelta(deck.deckId, it) },
+                        onScratchEnd = { viewModel.onScratchEnd(deck.deckId) },
+                        modifier = Modifier.weight(0.44f).fillMaxHeight()
+                    )
+                }
             } else {
-                VortexDualRingJogWheel(
-                    deck = deck,
-                    effectiveBpm = effectiveBpm,
-                    accentColor = accent,
-                    isLeft = false,
-                    onScratchStart = { viewModel.onScratchStart(deck.deckId) },
-                    onScratchDelta = { viewModel.onScratchDelta(deck.deckId, it) },
-                    onScratchEnd = { viewModel.onScratchEnd(deck.deckId) },
-                    modifier = Modifier.weight(0.44f).fillMaxHeight()
-                )
+                if (deck.showEmbeddedVideo) {
+                    EmbeddedDeckVideoPlayer(
+                        deck = deck,
+                        exoPlayer = viewModel.exoPlayerFor(deck.deckId),
+                        onOpenVideoPicker = {
+                            viewModel.openDeckMediaPicker(
+                                deck.deckId,
+                                if (deck.mediaMode == DeckMediaMode.YOUTUBE_VIDEO) MediaPickerTab.YOUTUBE_SEARCH
+                                else MediaPickerTab.PHONE_VIDEOS
+                            )
+                        },
+                        onSwitchToAudioMode = { viewModel.toggleDeckVideoViewport(deck.deckId) },
+                        onTogglePlayPause = { viewModel.togglePlayPause(deck.deckId) },
+                        compactOverlay = true,
+                        modifier = Modifier.weight(0.44f).fillMaxHeight()
+                    )
+                } else {
+                    VortexDualRingJogWheel(
+                        deck = deck,
+                        effectiveBpm = effectiveBpm,
+                        accentColor = accent,
+                        isLeft = false,
+                        onScratchStart = { viewModel.onScratchStart(deck.deckId) },
+                        onScratchDelta = { viewModel.onScratchDelta(deck.deckId, it) },
+                        onScratchEnd = { viewModel.onScratchEnd(deck.deckId) },
+                        modifier = Modifier.weight(0.44f).fillMaxHeight()
+                    )
+                }
 
                 Column(
                     modifier = Modifier.weight(0.56f).fillMaxHeight(),

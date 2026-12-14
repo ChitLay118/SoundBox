@@ -64,11 +64,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.DeckId
+import com.example.model.DeckMediaMode
 import com.example.model.DeckUiState
 import com.example.model.GRAPHIC_EQ_14_LABELS
+import com.example.model.MediaPickerTab
 import com.example.model.MixerUiState
 import com.example.model.MusicSourceTab
 import com.example.ui.components.CurvedArcCrossfader
+import com.example.ui.components.EmbeddedDeckVideoPlayer
 import com.example.ui.components.LedVuMeter
 import com.example.ui.components.RotaryKnob
 import com.example.ui.components.SwipeableSkinTrackHeader
@@ -142,6 +145,14 @@ fun GraphicEq14BandMixerUi(
                 accent = DeckACyan,
                 deckTag = "deck_a",
                 onOpenPicker = { viewModel.setTrackPickerDeck(DeckId.A) },
+                onOpenVideoPicker = {
+                    viewModel.openDeckMediaPicker(
+                        DeckId.A,
+                        if (uiState.deckA.mediaMode == DeckMediaMode.YOUTUBE_VIDEO) MediaPickerTab.YOUTUBE_SEARCH
+                        else MediaPickerTab.PHONE_VIDEOS
+                    )
+                },
+                onToggleVideoViewport = { viewModel.toggleDeckVideoViewport(DeckId.A) },
                 onSwipeTrack = { viewModel.switchTrack(DeckId.A, it) },
                 onSeekFraction = { viewModel.seekDeckFraction(DeckId.A, it) },
                 modifier = Modifier.weight(0.39f).fillMaxHeight()
@@ -161,35 +172,106 @@ fun GraphicEq14BandMixerUi(
                 accent = DeckBCrimson,
                 deckTag = "deck_b",
                 onOpenPicker = { viewModel.setTrackPickerDeck(DeckId.B) },
+                onOpenVideoPicker = {
+                    viewModel.openDeckMediaPicker(
+                        DeckId.B,
+                        if (uiState.deckB.mediaMode == DeckMediaMode.YOUTUBE_VIDEO) MediaPickerTab.YOUTUBE_SEARCH
+                        else MediaPickerTab.PHONE_VIDEOS
+                    )
+                },
+                onToggleVideoViewport = { viewModel.toggleDeckVideoViewport(DeckId.B) },
                 onSwipeTrack = { viewModel.switchTrack(DeckId.B, it) },
                 onSeekFraction = { viewModel.seekDeckFraction(DeckId.B, it) },
                 modifier = Modifier.weight(0.39f).fillMaxHeight()
             )
         }
 
-        // 2. Dual 14-Column LED Matrix Spectrum Analyzers
+        // 2. Dual 14-Column LED Matrix Spectrum Analyzers (paired with Embedded Video Viewports when active)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(0.25f),
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            Matrix14BandSpectrumAnalyzer(
-                deck = uiState.deckA,
-                isLeft = true,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .testTag("graphic_eq_spectrum_a")
-            )
-            Matrix14BandSpectrumAnalyzer(
-                deck = uiState.deckB,
-                isLeft = false,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .testTag("graphic_eq_spectrum_b")
-            )
+            if (uiState.deckA.showEmbeddedVideo) {
+                Row(
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Matrix14BandSpectrumAnalyzer(
+                        deck = uiState.deckA,
+                        isLeft = true,
+                        modifier = Modifier
+                            .weight(0.58f)
+                            .fillMaxHeight()
+                            .testTag("graphic_eq_spectrum_a")
+                    )
+                    EmbeddedDeckVideoPlayer(
+                        deck = uiState.deckA,
+                        exoPlayer = viewModel.exoPlayerFor(DeckId.A),
+                        onOpenVideoPicker = {
+                            viewModel.openDeckMediaPicker(
+                                DeckId.A,
+                                if (uiState.deckA.mediaMode == DeckMediaMode.YOUTUBE_VIDEO) MediaPickerTab.YOUTUBE_SEARCH
+                                else MediaPickerTab.PHONE_VIDEOS
+                            )
+                        },
+                        onSwitchToAudioMode = { viewModel.toggleDeckVideoViewport(DeckId.A) },
+                        onTogglePlayPause = { viewModel.togglePlayPause(DeckId.A) },
+                        compactOverlay = true,
+                        modifier = Modifier.weight(0.42f).fillMaxHeight()
+                    )
+                }
+            } else {
+                Matrix14BandSpectrumAnalyzer(
+                    deck = uiState.deckA,
+                    isLeft = true,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .testTag("graphic_eq_spectrum_a")
+                )
+            }
+
+            if (uiState.deckB.showEmbeddedVideo) {
+                Row(
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    EmbeddedDeckVideoPlayer(
+                        deck = uiState.deckB,
+                        exoPlayer = viewModel.exoPlayerFor(DeckId.B),
+                        onOpenVideoPicker = {
+                            viewModel.openDeckMediaPicker(
+                                DeckId.B,
+                                if (uiState.deckB.mediaMode == DeckMediaMode.YOUTUBE_VIDEO) MediaPickerTab.YOUTUBE_SEARCH
+                                else MediaPickerTab.PHONE_VIDEOS
+                            )
+                        },
+                        onSwitchToAudioMode = { viewModel.toggleDeckVideoViewport(DeckId.B) },
+                        onTogglePlayPause = { viewModel.togglePlayPause(DeckId.B) },
+                        compactOverlay = true,
+                        modifier = Modifier.weight(0.42f).fillMaxHeight()
+                    )
+                    Matrix14BandSpectrumAnalyzer(
+                        deck = uiState.deckB,
+                        isLeft = false,
+                        modifier = Modifier
+                            .weight(0.58f)
+                            .fillMaxHeight()
+                            .testTag("graphic_eq_spectrum_b")
+                    )
+                }
+            } else {
+                Matrix14BandSpectrumAnalyzer(
+                    deck = uiState.deckB,
+                    isLeft = false,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .testTag("graphic_eq_spectrum_b")
+                )
+            }
         }
 
         // 3. Dual 14-Band Graphic EQ Fader Banks (25Hz..16kHz)
@@ -505,6 +587,8 @@ private fun GraphicEqTopDeckBox(
     accent: Color,
     deckTag: String,
     onOpenPicker: () -> Unit,
+    onOpenVideoPicker: () -> Unit,
+    onToggleVideoViewport: () -> Unit,
     onSwipeTrack: (Int) -> Unit,
     onSeekFraction: (Float) -> Unit,
     modifier: Modifier = Modifier
@@ -530,6 +614,10 @@ private fun GraphicEqTopDeckBox(
             deckTag = "${deckTag}_eq14",
             onTapHeader = onOpenPicker,
             onSwipeTrack = onSwipeTrack,
+            hasVideoLoaded = deck.hasVideoLoaded,
+            isVideoViewportVisible = deck.showEmbeddedVideo,
+            onOpenVideoPicker = onOpenVideoPicker,
+            onToggleVideoViewport = onToggleVideoViewport,
             modifier = Modifier.height(25.dp)
         )
 
