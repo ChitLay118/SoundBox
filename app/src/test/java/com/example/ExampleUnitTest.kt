@@ -27,6 +27,9 @@ import com.example.model.YouTubePlaybackTier
 import com.example.model.buildSeededWaveformShape
 import com.example.model.formatFileSize
 import com.example.model.formatTimeMs
+import com.example.ui.components.DeckViewportRect
+import com.example.ui.components.DeckWebDspState
+import com.example.ui.components.DualDeckViewportRegistry
 import com.example.ui.components.ScreenZoomMath
 import com.example.ui.components.buildDeckYouTubeControlJs
 import com.example.ui.components.buildMobileWatchBridgeJs
@@ -326,21 +329,55 @@ class ExampleUnitTest {
         assertEquals("https://m.youtube.com/watch?v=dQw4w9WgXcQ", watchUrl)
         assertFalse(watchUrl.contains("/embed/"))
 
-        val ctrlJs = buildDeckYouTubeControlJs(play = false, volumePercent = 140, playbackRate = 1.12f)
+        val sampleDsp = DeckWebDspState(
+            subBassDb = 6.5f,
+            bassDb = 8.0f,
+            midDb = -3.0f,
+            midHighDb = 2.0f,
+            highDb = 5.5f,
+            lowCutHz = 85f,
+            highCutHz = 14_000f,
+            djFilter = -0.4f
+        )
+
+        val ctrlJs = buildDeckYouTubeControlJs(
+            play = false,
+            volumePercent = 140,
+            playbackRate = 1.12f,
+            dspState = sampleDsp
+        )
         assertTrue(ctrlJs.contains("setDeckVolume(100)"))
         assertTrue(ctrlJs.contains("setDeckPlaybackRate(1.120)"))
+        assertTrue(ctrlJs.contains("setDeckDsp("))
         assertTrue(ctrlJs.contains("pauseDeckVideo()"))
 
         val mobileJs = buildMobileWatchBridgeJs(
             initialVolume = 50,
             initialPlaybackRate = 1.08f,
-            desiredPlaying = true
+            desiredPlaying = true,
+            dspState = sampleDsp
         )
         assertTrue(mobileJs.contains("setDeckVolume"))
         assertTrue(mobileJs.contains("setDeckPlaybackRate"))
+        assertTrue(mobileJs.contains("setDeckDsp"))
+        assertTrue(mobileJs.contains("createMediaElementSource"))
         assertTrue(mobileJs.contains("seekDeckVideo"))
         assertTrue(mobileJs.contains("SoundBoxYtBridge.onTelemetry"))
         assertTrue(mobileJs.contains("playDeckVideo"))
+
+        val registry = DualDeckViewportRegistry()
+        val token1 = Any()
+        val token2 = Any()
+        val rect1 = DeckViewportRect(10, 20, 300, 180, compactOverlay = false)
+        val rect2 = DeckViewportRect(40, 50, 260, 150, compactOverlay = true)
+        registry.updatePlacement(DeckId.A, token1, rect1, {}, {}, {})
+        assertEquals(rect1, registry.rectFor(DeckId.A))
+        // Skin 2 attaches before Skin 1 disposes: stale token1 must not wipe rect2
+        registry.updatePlacement(DeckId.A, token2, rect2, {}, {}, {})
+        registry.clearIfMatches(DeckId.A, token1)
+        assertEquals(rect2, registry.rectFor(DeckId.A))
+        registry.clearIfMatches(DeckId.A, token2)
+        assertNull(registry.rectFor(DeckId.A))
 
         val fullLeftDeckA = DualDeckAudioEngine.computeEffectiveDeckGain(
             volume = 1f,
@@ -423,11 +460,13 @@ class ExampleUnitTest {
                 )
             ),
             durationMs = 212_000L,
-            sourceMirror = "https://pipedapi.kavin.rocks"
+            sourceMirror = "youtubei:IOS",
+            userAgent = "com.google.ios.youtube/19.45.4"
         )
         assertEquals("https://cdn.example/video_720_muxed.mp4", muxedPick?.videoUrl)
         assertNull(muxedPick?.audioUrl)
         assertEquals(212_000L, muxedPick?.durationMs)
+        assertEquals("com.google.ios.youtube/19.45.4", muxedPick?.userAgent)
 
         val adaptivePick = YouTubeStreamResolver.selectBestStreams(
             videoId = "dQw4w9WgXcQ",

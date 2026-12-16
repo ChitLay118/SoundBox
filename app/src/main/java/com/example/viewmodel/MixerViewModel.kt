@@ -6,6 +6,7 @@ import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.exoplayer.ExoPlayer
+import com.example.audio.DjDeckAudioProcessor
 import com.example.audio.DualDeckAudioEngine
 import com.example.data.LocalMusicRepository
 import com.example.data.LocalVideoRepository
@@ -39,6 +40,7 @@ import com.example.model.YouTubeSearchResult
 import com.example.model.buildSeededWaveformShape
 import com.example.model.formatFileSize
 import com.example.model.formatTimeMs
+import com.example.ui.components.DeckWebDspState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -651,6 +653,28 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
         val syncRatio = if (deck.isSynced) (state.masterBpm / base) else 1.0f
         val pitchRatio = 1.0f + deck.pitchPercent.coerceIn(-0.16f, 0.16f)
         return (syncRatio * pitchRatio).coerceIn(0.5f, 2.0f)
+    }
+
+    fun effectiveWebDspFor(deckId: DeckId): DeckWebDspState {
+        val state = _uiState.value
+        val deck = if (deckId == DeckId.A) state.deckA else state.deckB
+        val p = DjDeckAudioProcessor.buildParams(0L, deck, state.masterDsp)
+        val geq = p.graphicEq14Db
+        val geqSub = ((geq[0] + geq[1] + geq[2]) / 3f) * 0.65f
+        val geqBass = ((geq[3] + geq[4] + geq[5]) / 3f) * 0.65f
+        val geqMid = ((geq[6] + geq[7] + geq[8]) / 3f) * 0.65f
+        val geqMidHigh = ((geq[9] + geq[10] + geq[11]) / 3f) * 0.65f
+        val geqHigh = ((geq[12] + geq[13]) / 2f) * 0.65f
+        return DeckWebDspState(
+            subBassDb = (p.subBassDb + geqSub).coerceIn(-14f, 14f),
+            bassDb = (p.bassDb + geqBass).coerceIn(-14f, 14f),
+            midDb = (p.midDb + geqMid).coerceIn(-14f, 14f),
+            midHighDb = (p.midHighDb + geqMidHigh).coerceIn(-14f, 14f),
+            highDb = (p.highDb + geqHigh).coerceIn(-14f, 14f),
+            lowCutHz = p.lowCutHz,
+            highCutHz = p.highCutHz,
+            djFilter = p.djFilter
+        )
     }
 
     @Suppress("UNUSED_PARAMETER")
@@ -1594,7 +1618,8 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
                         videoUrl = resolved.videoUrl,
                         audioUrl = resolved.audioUrl,
                         autoPlay = currentDeck.isPlaying,
-                        waveform = waveform
+                        waveform = waveform,
+                        userAgent = resolved.userAgent
                     )
                     updateDeck(deckId) { deck ->
                         val nextDur = if (resolved.durationMs > 0L) resolved.durationMs else deck.durationMs

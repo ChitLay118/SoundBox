@@ -42,6 +42,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -60,7 +62,10 @@ import com.example.model.MusicSourceTab
 import com.example.ui.components.AnimatedNovanexRgbBadge
 import com.example.ui.components.CenterMixerConsole
 import com.example.ui.components.DeckPanel
+import com.example.ui.components.DualDeckPersistentVideoLayer
+import com.example.ui.components.DualDeckViewportRegistry
 import com.example.ui.components.DualDeckYouTubeHost
+import com.example.ui.components.LocalDeckViewportRegistry
 import com.example.ui.components.LocalDualDeckVideoHost
 import com.example.ui.components.LocalIsVideoSuspended
 import com.example.ui.components.ScreenMenuPopup
@@ -121,6 +126,7 @@ fun MixerScreen(
     onOpenExternalUrl: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val viewportRegistry = remember { DualDeckViewportRegistry() }
     val videoHost = remember(viewModel) {
         DualDeckYouTubeHost { deckId, positionMs, durationMs, actualPlaying ->
             viewModel.onYouTubeWebTelemetry(deckId, positionMs, durationMs, actualPlaying)
@@ -131,6 +137,8 @@ fun MixerScreen(
     val ytVolB = viewModel.effectiveYoutubeVolume(DeckId.B)
     val ytRateA = viewModel.effectivePlaybackRate(DeckId.A)
     val ytRateB = viewModel.effectivePlaybackRate(DeckId.B)
+    val webDspA = viewModel.effectiveWebDspFor(DeckId.A)
+    val webDspB = viewModel.effectiveWebDspFor(DeckId.B)
 
     LaunchedEffect(viewModel, videoHost) {
         viewModel.webSeekEvents.collect { (deckId, targetMs) ->
@@ -145,6 +153,7 @@ fun MixerScreen(
         uiState.deckA.isPlaying,
         ytVolA,
         ytRateA,
+        webDspA,
         isVideoSuspended
     ) {
         videoHost.syncDeck(
@@ -152,6 +161,7 @@ fun MixerScreen(
             deck = uiState.deckA,
             effectiveVolume = ytVolA,
             playbackRate = ytRateA,
+            dspState = webDspA,
             isSuspended = isVideoSuspended
         )
     }
@@ -163,6 +173,7 @@ fun MixerScreen(
         uiState.deckB.isPlaying,
         ytVolB,
         ytRateB,
+        webDspB,
         isVideoSuspended
     ) {
         videoHost.syncDeck(
@@ -170,6 +181,7 @@ fun MixerScreen(
             deck = uiState.deckB,
             effectiveVolume = ytVolB,
             playbackRate = ytRateB,
+            dspState = webDspB,
             isSuspended = isVideoSuspended
         )
     }
@@ -186,6 +198,7 @@ fun MixerScreen(
 
     CompositionLocalProvider(
         LocalDualDeckVideoHost provides videoHost,
+        LocalDeckViewportRegistry provides viewportRegistry,
         LocalIsVideoSuspended provides isVideoSuspended
     ) {
         Box(
@@ -230,6 +243,10 @@ fun MixerScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
+                        .onGloballyPositioned { coords ->
+                            val pos = coords.positionInWindow()
+                            viewportRegistry.updateContainerOrigin(pos.x, pos.y)
+                        }
                 ) {
                     when (uiState.activeSkin) {
                         MixerSkin.CLASSIC_VINYL -> {
@@ -377,6 +394,16 @@ fun MixerScreen(
                         modifier = Modifier.fillMaxSize()
                     )
                 }
+
+                DualDeckPersistentVideoLayer(
+                    deckA = uiState.deckA,
+                    deckB = uiState.deckB,
+                    exoPlayerA = viewModel.exoPlayerFor(DeckId.A),
+                    exoPlayerB = viewModel.exoPlayerFor(DeckId.B),
+                    registry = viewportRegistry,
+                    isSuspended = isVideoSuspended,
+                    modifier = Modifier.fillMaxSize()
+                )
             }
         }
 

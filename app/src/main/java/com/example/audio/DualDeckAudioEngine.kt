@@ -66,6 +66,7 @@ class DualDeckAudioEngine(
     private class DeckChannel(
         val deckId: DeckId,
         val processor: DjDeckAudioProcessor,
+        val httpFactory: DefaultHttpDataSource.Factory,
         val mediaSourceFactory: DefaultMediaSourceFactory,
         val player: ExoPlayer
     ) {
@@ -146,6 +147,7 @@ class DualDeckAudioEngine(
         return DeckChannel(
             deckId = deckId,
             processor = processor,
+            httpFactory = httpFactory,
             mediaSourceFactory = mediaSourceFactory,
             player = player
         )
@@ -154,6 +156,7 @@ class DualDeckAudioEngine(
     fun loadTrack(deckId: DeckId, track: LocalAudioTrack, autoPlay: Boolean) {
         if (released) return
         val channel = channelFor(deckId)
+        channel.httpFactory.setUserAgent(DEFAULT_CHROME_UA)
         val uri = track.uriString.toUri()
         channel.currentWaveform = track.waveform
         channel.hasLoadedMedia = true
@@ -166,6 +169,7 @@ class DualDeckAudioEngine(
     fun loadVideoUri(deckId: DeckId, uriString: String, autoPlay: Boolean, waveform: List<Float> = emptyList()) {
         if (released) return
         val channel = channelFor(deckId)
+        channel.httpFactory.setUserAgent(DEFAULT_CHROME_UA)
         channel.currentWaveform = waveform
         channel.hasLoadedMedia = true
         channel.player.setMediaItem(MediaItem.fromUri(uriString.toUri()))
@@ -179,10 +183,12 @@ class DualDeckAudioEngine(
         videoUrl: String,
         audioUrl: String?,
         autoPlay: Boolean,
-        waveform: List<Float> = emptyList()
+        waveform: List<Float> = emptyList(),
+        userAgent: String = DEFAULT_CHROME_UA
     ) {
         if (released) return
         val channel = channelFor(deckId)
+        channel.httpFactory.setUserAgent(userAgent.ifBlank { DEFAULT_CHROME_UA })
         channel.currentWaveform = waveform
         channel.hasLoadedMedia = true
         if (audioUrl.isNullOrBlank()) {
@@ -507,5 +513,8 @@ class DualDeckAudioEngine(
             val g = gain.coerceIn(0f, 1f)
             return if (g <= 0.7f) g / 0.7f else 1f + ((g - 0.7f) / 0.3f) * 0.42f
         }
+
+        private const val DEFAULT_CHROME_UA =
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
     }
 }
