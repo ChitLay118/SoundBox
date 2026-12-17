@@ -8,6 +8,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -77,12 +78,18 @@ import com.example.ui.modals.MasterSettingsDialog
 import com.example.ui.modals.PermissionsRationaleDialog
 import com.example.ui.modals.UpdateAvailableDialog
 import com.example.ui.skins.CyberWaveMixerUi
+import com.example.ui.skins.DigitalLcdRack14MixerUi
+import com.example.ui.skins.FlagshipTourRack15MixerUi
 import com.example.ui.skins.FullFaderMixerUi
 import com.example.ui.skins.GraphicEq14BandMixerUi
 import com.example.ui.skins.HybridArcMixerUi
 import com.example.ui.skins.MatrixLedMixerUi
+import com.example.ui.skins.NaComsonStack13MixerUi
 import com.example.ui.skins.NeonJogMixerUi
+import com.example.ui.skins.ProAmpRack10MixerUi
 import com.example.ui.skins.StudioRackMixerUi
+import com.example.ui.skins.TourAmpRack11MixerUi
+import com.example.ui.skins.TourAmpRack12MixerUi
 import com.example.ui.skins.VortexArcMixerUi
 import com.example.ui.theme.ConsoleBackground
 import com.example.ui.theme.ConsoleBackgroundDeep
@@ -219,26 +226,12 @@ fun MixerScreen(
                     onOpenContactLinks = onOpenContactLinks,
                     onCheckUpdate = onCheckUpdate,
                     onToggleScreenMenu = { viewModel.setScreenMenuVisible(!uiState.showScreenMenu) },
-                    screenMenuContent = {
-                        ScreenMenuPopup(
-                            expanded = uiState.showScreenMenu,
-                            activeSkin = uiState.activeSkin,
-                            screens = uiState.savedScreens,
-                            onDismiss = { viewModel.setScreenMenuVisible(false) },
-                            onSelectSkin = { skin -> viewModel.selectMixerSkin(skin) },
-                            onAddScreen = {
-                                viewModel.setScreenMenuVisible(false)
-                                onPickHtmlScreen()
-                            },
-                            onSelectScreen = { viewModel.openScreen(it) },
-                            onDeleteScreen = { viewModel.deleteScreen(it) }
-                        )
-                    },
+                    screenMenuContent = {},
                     onOpenMasterSettings = { viewModel.setMasterSettingsVisible(true) },
                     onToggleFullscreen = { viewModel.toggleFullscreen() }
                 )
 
-                // Instantaneously switch between all 9 DJ Mixer skins while sharing the live audio & video engines
+                // Instantaneously switch between all 15 DJ Mixer skins while sharing the live audio & video engines
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -393,6 +386,42 @@ fun MixerScreen(
                         viewModel = viewModel,
                         modifier = Modifier.fillMaxSize()
                     )
+
+                    MixerSkin.PRO_POWER_AMP_RACK -> ProAmpRack10MixerUi(
+                        uiState = uiState,
+                        viewModel = viewModel,
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    MixerSkin.TOUR_AMP_RACK_11 -> TourAmpRack11MixerUi(
+                        uiState = uiState,
+                        viewModel = viewModel,
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    MixerSkin.PRO_DISTRIBUTOR_RACK_12 -> TourAmpRack12MixerUi(
+                        uiState = uiState,
+                        viewModel = viewModel,
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    MixerSkin.NA_COMSON_STACK_13 -> NaComsonStack13MixerUi(
+                        uiState = uiState,
+                        viewModel = viewModel,
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    MixerSkin.DIGITAL_LCD_PRO_RACK_14 -> DigitalLcdRack14MixerUi(
+                        uiState = uiState,
+                        viewModel = viewModel,
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    MixerSkin.FLAGSHIP_TOURING_RACK_15 -> FlagshipTourRack15MixerUi(
+                        uiState = uiState,
+                        viewModel = viewModel,
+                        modifier = Modifier.fillMaxSize()
+                    )
                 }
 
                 DualDeckPersistentVideoLayer(
@@ -406,6 +435,21 @@ fun MixerScreen(
                 )
             }
         }
+
+        // In-window "Screen" switcher menu overlay (renders over mixer & video layers without a PopupWindow)
+        ScreenMenuPopup(
+            expanded = uiState.showScreenMenu,
+            activeSkin = uiState.activeSkin,
+            screens = uiState.savedScreens,
+            onDismiss = { viewModel.setScreenMenuVisible(false) },
+            onSelectSkin = { skin -> viewModel.selectMixerSkin(skin) },
+            onAddScreen = {
+                viewModel.setScreenMenuVisible(false)
+                onPickHtmlScreen()
+            },
+            onSelectScreen = { viewModel.openScreen(it) },
+            onDeleteScreen = { viewModel.deleteScreen(it) }
+        )
 
         // Dedicated full-overlay HTML Screen Viewer (DJ mixer audio & embedded videos are suspended while open)
         val activeScreen = uiState.activeScreen
@@ -605,30 +649,33 @@ private fun MinimalTopBar(
     onOpenMasterSettings: () -> Unit,
     onToggleFullscreen: () -> Unit
 ) {
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .height(42.dp)
             .background(ConsoleDeckSurface)
     ) {
+        val isCompactPortrait = maxWidth < 520.dp
+        val chipWidth = if (isCompactPortrait) 38.dp else 36.dp
         Row(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .fillMaxWidth()
+                .height(if (isCompactPortrait) 48.dp else 42.dp)
+                .padding(horizontal = if (isCompactPortrait) 6.dp else 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = if (isCompactPortrait) Arrangement.SpaceBetween else Arrangement.Start
         ) {
             // Left zone: App Title + Contact icon + Update Check icon
             Row(
-                modifier = Modifier.weight(1f),
+                modifier = if (isCompactPortrait) Modifier.weight(1f, fill = false) else Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    horizontalArrangement = Arrangement.spacedBy(if (isCompactPortrait) 4.dp else 7.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(8.dp)
+                            .size(if (isCompactPortrait) 6.dp else 8.dp)
                             .clip(CircleShape)
                             .background(DeckACyan)
                     )
@@ -637,30 +684,33 @@ private fun MinimalTopBar(
                         color = TextPrimary,
                         fontFamily = DisplayFontFamily,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 15.5.sp,
-                        letterSpacing = 0.6.sp,
-                        maxLines = 1
+                        fontSize = if (isCompactPortrait) 12.sp else 15.5.sp,
+                        letterSpacing = if (isCompactPortrait) 0.2.sp else 0.6.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(if (isCompactPortrait) 6.dp else 12.dp))
 
                 TopBarIconChip(
                     tag = "contact_links_button",
+                    chipWidth = chipWidth,
                     onClick = onOpenContactLinks
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Forum,
                         contentDescription = stringResource(R.string.contact_button_desc),
                         tint = DeckACyan,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(if (isCompactPortrait) 15.dp else 16.dp)
                     )
                 }
 
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(if (isCompactPortrait) 4.dp else 6.dp))
 
                 TopBarIconChip(
                     tag = "check_update_button",
+                    chipWidth = chipWidth,
                     onClick = onCheckUpdate
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -675,7 +725,7 @@ private fun MinimalTopBar(
                                 imageVector = Icons.Filled.SystemUpdate,
                                 contentDescription = stringResource(R.string.check_update_desc),
                                 tint = if (updateAvailable) FilterAmber else TextPrimary,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(if (isCompactPortrait) 15.dp else 16.dp)
                             )
                         }
                         if (updateAvailable && !isCheckingUpdate) {
@@ -691,104 +741,118 @@ private fun MinimalTopBar(
                 }
             }
 
-            // Center-top: Unified "Screen" switcher button (6 DJ Layouts + HTML Screens)
-            Box(contentAlignment = Alignment.Center) {
+            // Center-top: Unified "Screen" switcher button (10 DJ Layouts + HTML Screens)
+            Box(
+                modifier = Modifier.height(if (isCompactPortrait) 48.dp else 40.dp),
+                contentAlignment = Alignment.Center
+            ) {
                 val buttonShape = RoundedCornerShape(8.dp)
-                Row(
+                Box(
                     modifier = Modifier
-                        .height(30.dp)
-                        .clip(buttonShape)
-                        .background(
-                            if (screenMenuExpanded) DeckACyan.copy(alpha = 0.24f)
-                            else ConsoleControlSurface
-                        )
-                        .border(
-                            width = 1.dp,
-                            color = if (screenMenuExpanded) DeckACyan else DeckACyan.copy(alpha = 0.58f),
-                            shape = buttonShape
-                        )
+                        .height(if (isCompactPortrait) 48.dp else 40.dp)
                         .clickable(onClick = onToggleScreenMenu)
-                        .padding(horizontal = 12.dp)
                         .testTag("screen_menu_button"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.WebAsset,
-                        contentDescription = stringResource(R.string.screen_button_desc),
-                        tint = DeckACyan,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = stringResource(R.string.screen_button_label),
-                        color = TextPrimary,
-                        fontFamily = DisplayFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.5.sp
-                    )
-                    Box(
+                    Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(ConsoleBackgroundDeep)
-                            .border(0.8.dp, DeckACyan.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
-                            .padding(horizontal = 5.dp, vertical = 0.5.dp)
+                            .height(31.dp)
+                            .clip(buttonShape)
+                            .background(
+                                if (screenMenuExpanded) DeckACyan.copy(alpha = 0.24f)
+                                else ConsoleControlSurface
+                            )
+                            .border(
+                                width = 1.dp,
+                                color = if (screenMenuExpanded) DeckACyan else DeckACyan.copy(alpha = 0.58f),
+                                shape = buttonShape
+                            )
+                            .padding(horizontal = if (isCompactPortrait) 8.dp else 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(if (isCompactPortrait) 4.dp else 5.dp)
                     ) {
-                        Text(
-                            text = if (savedScreenCount > 0) "S${activeSkin.number}·$savedScreenCount" else "S${activeSkin.number}",
-                            color = DeckACyan,
-                            fontFamily = MonoFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 9.5.sp
+                        Icon(
+                            imageVector = Icons.Outlined.WebAsset,
+                            contentDescription = stringResource(R.string.screen_button_desc),
+                            tint = DeckACyan,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        if (!isCompactPortrait) {
+                            Text(
+                                text = stringResource(R.string.screen_button_label),
+                                color = TextPrimary,
+                                fontFamily = DisplayFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.5.sp
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(ConsoleBackgroundDeep)
+                                .border(0.8.dp, DeckACyan.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+                                .padding(horizontal = 5.dp, vertical = 0.5.dp)
+                        ) {
+                            Text(
+                                text = if (savedScreenCount > 0) "S${activeSkin.number}·$savedScreenCount" else "S${activeSkin.number}",
+                                color = DeckACyan,
+                                fontFamily = MonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 9.5.sp
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Filled.ArrowDropDown,
+                            contentDescription = null,
+                            tint = TextSecondary,
+                            modifier = Modifier.size(15.dp)
                         )
                     }
-                    Icon(
-                        imageVector = Icons.Filled.ArrowDropDown,
-                        contentDescription = null,
-                        tint = TextSecondary,
-                        modifier = Modifier.size(16.dp)
-                    )
                 }
-                if (screenMenuExpanded) {
-                    screenMenuContent()
-                }
+                screenMenuContent()
             }
 
             // Right zone: Animated RGB NOVANEX badge centered in the open gap + Master Settings & Fullscreen
             Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically
+                modifier = if (isCompactPortrait) Modifier else Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.End
             ) {
-                Box(
-                    modifier = Modifier.weight(1f),
-                    contentAlignment = Alignment.Center
-                ) {
-                    AnimatedNovanexRgbBadge()
+                if (!isCompactPortrait) {
+                    Box(
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        AnimatedNovanexRgbBadge()
+                    }
                 }
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(if (isCompactPortrait) 4.dp else 6.dp)
                 ) {
                     TopBarIconChip(
                         tag = "master_settings_button",
+                        chipWidth = chipWidth,
                         onClick = onOpenMasterSettings
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Tune,
                             contentDescription = stringResource(R.string.master_settings_desc),
                             tint = TextPrimary,
-                            modifier = Modifier.size(17.dp)
+                            modifier = Modifier.size(if (isCompactPortrait) 16.dp else 17.dp)
                         )
                     }
                     TopBarIconChip(
                         tag = "fullscreen_toggle_button",
+                        chipWidth = chipWidth,
                         onClick = onToggleFullscreen
                     ) {
                         Icon(
                             imageVector = if (isFullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
                             contentDescription = stringResource(R.string.fullscreen_toggle_desc),
                             tint = TextPrimary,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(if (isCompactPortrait) 17.dp else 18.dp)
                         )
                     }
                 }
@@ -809,20 +873,28 @@ private fun MinimalTopBar(
 @Composable
 private fun TopBarIconChip(
     tag: String,
+    chipWidth: androidx.compose.ui.unit.Dp = 36.dp,
     onClick: () -> Unit,
     content: @Composable () -> Unit
 ) {
     val shape = RoundedCornerShape(7.dp)
     Box(
         modifier = Modifier
-            .size(width = 36.dp, height = 30.dp)
-            .clip(shape)
-            .background(ConsoleControlSurface)
-            .border(1.dp, ConsoleBorder, shape)
+            .width(chipWidth)
+            .height(40.dp)
             .clickable(onClick = onClick)
             .testTag(tag),
         contentAlignment = Alignment.Center
     ) {
-        content()
+        Box(
+            modifier = Modifier
+                .size(width = chipWidth, height = 30.dp)
+                .clip(shape)
+                .background(ConsoleControlSurface)
+                .border(1.dp, ConsoleBorder, shape),
+            contentAlignment = Alignment.Center
+        ) {
+            content()
+        }
     }
 }

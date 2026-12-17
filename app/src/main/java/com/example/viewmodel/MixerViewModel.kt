@@ -655,6 +655,7 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
         return (syncRatio * pitchRatio).coerceIn(0.5f, 2.0f)
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun effectiveWebDspFor(deckId: DeckId): DeckWebDspState {
         val state = _uiState.value
         val deck = if (deckId == DeckId.A) state.deckA else state.deckB

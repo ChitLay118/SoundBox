@@ -2,6 +2,7 @@ package com.example
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
@@ -33,6 +34,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.DeckId
+import com.example.model.MixerSkin
 import com.example.ui.MixerScreen
 import com.example.ui.theme.SoundBoxTheme
 import com.example.update.ApkDownloadState
@@ -142,8 +144,22 @@ class MainActivity : ComponentActivity() {
                     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
                 }
 
+                val shouldLockPortrait = uiState.activeSkin.number >= 10 &&
+                    uiState.activeScreen == null &&
+                    !appControlState.isMaintenanceLocked
+                LaunchedEffect(shouldLockPortrait) {
+                    val targetOrientation = if (shouldLockPortrait) {
+                        ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    } else {
+                        ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                    }
+                    if (requestedOrientation != targetOrientation) {
+                        requestedOrientation = targetOrientation
+                    }
+                }
+
                 // Stagger immersive bar transition slightly after initial render frame
-                LaunchedEffect(uiState.isFullscreen) {
+                LaunchedEffect(uiState.isFullscreen, shouldLockPortrait) {
                     delay(250L)
                     applyImmersiveMode(uiState.isFullscreen)
                 }

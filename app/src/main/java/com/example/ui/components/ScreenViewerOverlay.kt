@@ -12,9 +12,13 @@ import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,10 +48,10 @@ import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.WebAsset
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -95,9 +99,12 @@ import kotlin.math.roundToInt
 private const val SANDBOX_BASE_URL = "https://soundbox.local/"
 
 /**
- * Unified popup menu anchored to the center-top "Screen" button with two sections:
- * 1. DJ PLAYER LAYOUTS (6 Skins) — instant UI switch without interrupting audio.
+ * Unified in-window menu overlay anchored under the center-top "Screen" button with two sections:
+ * 1. DJ PLAYER LAYOUTS (15 Skins) — instant UI switch without interrupting audio.
  * 2. CUSTOM HTML SCREENS — "+ Add Screen" and saved HTML files (`Screen 1`, `Screen 2`, ...).
+ *
+ * Rendered inside the main Compose window rather than a native Android PopupWindow so rapid
+ * Landscape <-> Portrait skin switches never collide with PopupWindow BLASTBufferQueue teardown.
  */
 @Composable
 fun ScreenMenuPopup(
@@ -110,31 +117,57 @@ fun ScreenMenuPopup(
     onSelectScreen: (SavedScreenItem) -> Unit,
     onDeleteScreen: (SavedScreenItem) -> Unit
 ) {
-    DropdownMenu(
-        expanded = expanded,
-        onDismissRequest = onDismiss,
-        containerColor = ConsoleElevatedCard,
-        modifier = Modifier
-            .widthIn(min = 292.dp, max = 352.dp)
-            .border(1.dp, ConsoleBorder, RoundedCornerShape(10.dp))
+    BackHandler(enabled = expanded) { onDismiss() }
+
+    AnimatedVisibility(
+        visible = expanded,
+        enter = fadeIn(),
+        exit = fadeOut()
     ) {
-        Column(
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 315.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(vertical = 2.dp)
+                .fillMaxSize()
+                .background(ConsoleBackgroundDeep.copy(alpha = 0.45f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                )
+                .padding(top = 46.dp, start = 10.dp, end = 10.dp, bottom = 12.dp),
+            contentAlignment = Alignment.TopCenter
         ) {
-            // Section 1: DJ PLAYER LAYOUTS (6 Skins)
-            Text(
-                text = stringResource(R.string.screen_section_dj_layouts),
-                color = DeckACyan,
-                fontFamily = DisplayFontFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 10.sp,
-                letterSpacing = 0.8.sp,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-            )
+            val menuShape = RoundedCornerShape(10.dp)
+            Surface(
+                shape = menuShape,
+                color = ConsoleElevatedCard,
+                shadowElevation = 14.dp,
+                modifier = Modifier
+                    .widthIn(min = 292.dp, max = 352.dp)
+                    .heightIn(max = 360.dp)
+                    .border(1.dp, ConsoleBorder, menuShape)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    )
+                    .testTag("screen_menu_popup")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 6.dp)
+                ) {
+                    // Section 1: DJ PLAYER LAYOUTS (15 Skins)
+                    Text(
+                        text = stringResource(R.string.screen_section_dj_layouts),
+                        color = DeckACyan,
+                        fontFamily = DisplayFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp,
+                        letterSpacing = 0.8.sp,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                    )
 
             MixerSkin.entries.forEach { skin ->
                 val isSelected = skin == activeSkin
@@ -305,20 +338,20 @@ fun ScreenMenuPopup(
                         }
                         IconButton(
                             onClick = { onDeleteScreen(item) },
-                            modifier = Modifier
-                                .size(34.dp)
-                                .testTag("delete_screen_${item.screenNumber}")
+                            modifier = Modifier.testTag("delete_screen_${item.screenNumber}")
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Delete,
                                 contentDescription = stringResource(R.string.delete_screen_desc, item.label),
                                 tint = DeckBCrimson.copy(alpha = 0.85f),
-                                modifier = Modifier.size(17.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
+                    }
                 }
             }
+        }
         }
     }
 }

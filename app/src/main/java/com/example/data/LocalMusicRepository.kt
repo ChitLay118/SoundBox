@@ -22,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import java.nio.ByteBuffer
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.pow
@@ -201,6 +202,7 @@ class LocalMusicRepository(private val appContext: Context) {
                 extractor.setDataSource(appContext, uriString.toUri(), null)
                 var audioTrackIndex = -1
                 var durationUs = 0L
+                var maxInputSize = 256 * 1024
                 for (i in 0 until extractor.trackCount) {
                     val format = extractor.getTrackFormat(i)
                     val mime = format.getString(android.media.MediaFormat.KEY_MIME).orEmpty()
@@ -209,12 +211,22 @@ class LocalMusicRepository(private val appContext: Context) {
                         if (format.containsKey(android.media.MediaFormat.KEY_DURATION)) {
                             durationUs = format.getLong(android.media.MediaFormat.KEY_DURATION)
                         }
+                        if (format.containsKey(android.media.MediaFormat.KEY_MAX_INPUT_SIZE)) {
+                            maxInputSize = format
+                                .getInteger(android.media.MediaFormat.KEY_MAX_INPUT_SIZE)
+                                .coerceIn(32 * 1024, 1024 * 1024)
+                        }
                         break
                     }
                 }
                 if (audioTrackIndex < 0 || durationUs <= 0L) return@runCatching null
 
                 extractor.selectTrack(audioTrackIndex)
+                val fallbackBuffer = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+                    ByteBuffer.allocate(maxInputSize)
+                } else {
+                    null
+                }
                 val raw = FloatArray(barCount)
                 var maxEnergy = 0f
                 val framesPerBucket = 4
@@ -224,7 +236,13 @@ class LocalMusicRepository(private val appContext: Context) {
                     var sum = 0f
                     var count = 0
                     repeat(framesPerBucket) {
-                        val sz = extractor.sampleSize
+                        val sz = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                            extractor.sampleSize
+                        } else {
+                            val buf = fallbackBuffer!!
+                            buf.clear()
+                            runCatching { extractor.readSampleData(buf, 0).toLong() }.getOrDefault(-1L)
+                        }
                         if (sz > 0L) {
                             sum += sz.toFloat()
                             count++

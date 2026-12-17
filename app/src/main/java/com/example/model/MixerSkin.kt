@@ -1,7 +1,7 @@
 package com.example.model
 
 /**
- * The 6 switchable DJ Mixer Skins/Layouts selectable from the top "Screen" menu without
+ * The 15 switchable DJ Mixer Skins/Layouts selectable from the top "Screen" menu without
  * interrupting active audio playback.
  */
 enum class MixerSkin(
@@ -63,6 +63,42 @@ enum class MixerSkin(
         title = "9. 14-Band Graphic EQ (14-Band ဂရပ်ဖစ် EQ)",
         subtitle = "14-column LED spectrum matrix, 14-band EQ & link",
         testTagSuffix = "graphic_eq_14band"
+    ),
+    PRO_POWER_AMP_RACK(
+        number = 10,
+        title = "10. Pro Power Amp Rack (Flightcase Stack)",
+        subtitle = "NPE · CA20/CA50 · COMSON · Graphic EQ & External A/B Deck",
+        testTagSuffix = "pro_power_amp_rack"
+    ),
+    TOUR_AMP_RACK_11(
+        number = 11,
+        title = "11. Touring Amp Rack (dbx · MS · OK Audio)",
+        subtitle = "EQ-215/DBX 231 · 234XL · OK Audio · MS Music · CA20/50",
+        testTagSuffix = "tour_amp_rack_11"
+    ),
+    PRO_DISTRIBUTOR_RACK_12(
+        number = 12,
+        title = "12. Pro Distributor & LCD Tour Rack",
+        subtitle = "220V/224V · MS X-229 · PROTECH EQ-3 · NPE · Digital LCD · CA20",
+        testTagSuffix = "pro_distributor_rack_12"
+    ),
+    NA_COMSON_STACK_13(
+        number = 13,
+        title = "13. NA & Silver Comson DNA-20K Stack",
+        subtitle = "NA X-L229/M229/H229 · NA 2029 Control Amp · Silver DNA-20K",
+        testTagSuffix = "na_comson_stack_13"
+    ),
+    DIGITAL_LCD_PRO_RACK_14(
+        number = 14,
+        title = "14. Dual Digital Blue LCD & MS Tour Rack",
+        subtitle = "PRO AUDIO 220V · MS X-229 · Dual CA20/CxD/T-12000 LCD · MS Music",
+        testTagSuffix = "digital_lcd_pro_rack_14"
+    ),
+    FLAGSHIP_TOURING_RACK_15(
+        number = 15,
+        title = "15. Flagship Mega Touring Rack",
+        subtitle = "Dual 220V · EQ-215/DBX 231 · NA X-L229 · OK/MS · Silver DNA-20K",
+        testTagSuffix = "flagship_touring_rack_15"
     )
 }
 

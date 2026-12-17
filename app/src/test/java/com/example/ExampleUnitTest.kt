@@ -34,6 +34,8 @@ import com.example.ui.components.ScreenZoomMath
 import com.example.ui.components.buildDeckYouTubeControlJs
 import com.example.ui.components.buildMobileWatchBridgeJs
 import com.example.ui.components.buildMobileWatchUrl
+import com.example.ui.skins.Rack11UnitId
+import com.example.ui.skins.RackUnitId
 import com.example.update.UpdateDownloadService
 import com.example.viewmodel.MixerViewModel
 import org.junit.Assert.assertEquals
@@ -179,10 +181,16 @@ class ExampleUnitTest {
 
     @Test
     fun mixerSkinsAndSharedDefaults_areConsistentAndComplete() {
-        assertEquals(9, MixerSkin.entries.size)
-        assertEquals((1..9).toList(), MixerSkin.entries.map { it.number })
-        assertEquals(9, MixerSkin.entries.map { it.testTagSuffix }.toSet().size)
+        assertEquals(15, MixerSkin.entries.size)
+        assertEquals((1..15).toList(), MixerSkin.entries.map { it.number })
+        assertEquals(15, MixerSkin.entries.map { it.testTagSuffix }.toSet().size)
         assertEquals(MixerSkin.CLASSIC_VINYL, MixerUiState().activeSkin)
+        assertEquals(22, RackUnitId.entries.size)
+        assertEquals(11, RackUnitId.entries.count { it.deckId == DeckId.A })
+        assertEquals(11, RackUnitId.entries.count { it.deckId == DeckId.B })
+        assertEquals(18, Rack11UnitId.entries.size)
+        assertEquals(9, Rack11UnitId.entries.count { it.deckId == DeckId.A })
+        assertEquals(9, Rack11UnitId.entries.count { it.deckId == DeckId.B })
 
         val defaultState = MixerUiState()
         assertEquals(0.85f, defaultState.masterVolume, 0.0001f)

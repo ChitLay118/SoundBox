@@ -34,8 +34,6 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.outlined.LockOpen
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -61,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.media3.exoplayer.ExoPlayer
 import com.example.R
 import com.example.model.DeckId
@@ -704,32 +703,39 @@ private fun FxDropdownButton(
             )
         }
 
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-            containerColor = ConsoleElevatedCard,
-            modifier = Modifier
-                .widthIn(min = 180.dp)
-                .border(1.dp, ConsoleBorder, RoundedCornerShape(8.dp))
-        ) {
-            FxType.entries.forEach { fx ->
-                val isSelected = fx == selectedFx
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            text = fx.displayName,
-                            color = if (isSelected) accent else TextPrimary,
-                            fontFamily = UiFontFamily,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            fontSize = 12.sp
-                        )
-                    },
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    onClick = {
-                        expanded = false
-                        onSelectFx(fx)
+        if (expanded) {
+            Dialog(onDismissRequest = { expanded = false }) {
+                Column(
+                    modifier = Modifier
+                        .widthIn(min = 200.dp, max = 250.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(ConsoleElevatedCard)
+                        .border(1.dp, accent.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+                        .padding(vertical = 8.dp)
+                ) {
+                    FxType.entries.forEach { fx ->
+                        val isSelected = fx == selectedFx
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    expanded = false
+                                    onSelectFx(fx)
+                                }
+                                .background(if (isSelected) accent.copy(alpha = 0.16f) else Color.Transparent)
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = fx.displayName,
+                                color = if (isSelected) accent else TextPrimary,
+                                fontFamily = UiFontFamily,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                fontSize = 13.sp
+                            )
+                        }
                     }
-                )
+                }
             }
         }
     }
